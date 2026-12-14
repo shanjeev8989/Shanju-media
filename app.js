@@ -1387,7 +1387,26 @@ async function updateUploadField(table, id, field, value) {
   if (!ok) { renderUploads(); return; }
   if (table === 'tasks') tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
   else posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
+  if (field === 'upload_status' && value === 'Published') await addPublishedReelToAudit(table, id);
   renderUploads();
+}
+
+// When a reel is marked Published, add it to that client's Client Audit reel list (once)
+async function addPublishedReelToAudit(table, id) {
+  const src = table === 'tasks' ? tasks.find(t => t.id === id) : posts.find(p => p.id === id);
+  if (!src) return;
+  const isReel = /reel|short/i.test([src.type, src.name, src.content_type].filter(Boolean).join(' '));
+  if (!isReel || clientReels.some(r => r.source_id === id)) return;
+  const today = localDateStr();
+  const sched = src.scheduled_upload_date || (table === 'posts' ? src.date : '');
+  const saved = await dbInsert('client_reels', {
+    client_name: src.client,
+    title:       table === 'tasks' ? src.name : (src.content_type || 'Reel'),
+    posted_date: sched && sched <= today ? sched : today,
+    views:       0,
+    source_id:   id,
+  }, true);
+  if (saved) { clientReels.unshift(saved); toast('Added to Client Audit — update its views there.'); }
 }
 
 

@@ -1,3 +1,21 @@
+## Step 19 — Link published reels to Client Audit (run after Step 18)
+
+```sql
+ALTER TABLE client_reels ADD COLUMN IF NOT EXISTS source_id uuid;
+```
+
+**Optional** — add reels that were already marked Published before this change:
+
+```sql
+INSERT INTO client_reels (client_name, title, posted_date, views, source_id)
+  SELECT client, name, COALESCE(scheduled_upload_date, CURRENT_DATE), 0, id
+  FROM tasks
+  WHERE upload_status = 'Published' AND (type ILIKE '%reel%' OR type ILIKE '%short%' OR name ILIKE '%reel%')
+    AND id NOT IN (SELECT source_id FROM client_reels WHERE source_id IS NOT NULL);
+```
+
+---
+
 ## Step 18 — Task update times for the attendance report (run after Step 17)
 
 ```sql
