@@ -1,3 +1,17 @@
+## Step 20 — Upload link + reel engagement (run after Step 19)
+
+```sql
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS upload_link text;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS upload_link text;
+
+ALTER TABLE client_reels ADD COLUMN IF NOT EXISTS likes    integer DEFAULT 0;
+ALTER TABLE client_reels ADD COLUMN IF NOT EXISTS comments integer DEFAULT 0;
+ALTER TABLE client_reels ADD COLUMN IF NOT EXISTS shares   integer DEFAULT 0;
+ALTER TABLE client_reels ADD COLUMN IF NOT EXISTS saves    integer DEFAULT 0;
+```
+
+---
+
 ## Step 19 — Link published reels to Client Audit (run after Step 18)
 
 ```sql

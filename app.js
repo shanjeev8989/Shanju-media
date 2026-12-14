@@ -1294,12 +1294,12 @@ function getUploadItems() {
   const fromTasks = tasks.filter(t => t.status === 'Exported').map(t => ({
     table: 'tasks', id: t.id, client: t.client, name: t.name, owner: t.owner,
     exported: expDate(t), approval: t.client_approval || 'Pending',
-    schedDate: t.scheduled_upload_date || '', upload: t.upload_status || 'Pending',
+    schedDate: t.scheduled_upload_date || '', upload: t.upload_status || 'Pending', link: t.upload_link || '',
   }));
   const fromPosts = posts.filter(p => captionToStatus(p.caption_status) === 'Exported').map(p => ({
     table: 'posts', id: p.id, client: p.client, name: (p.content_type || 'Post') + ' 📅', owner: p.assigned_editor,
     exported: expDate(p), approval: p.client_approval || 'Pending',
-    schedDate: p.scheduled_upload_date || p.date || '', upload: p.upload_status || 'Pending',
+    schedDate: p.scheduled_upload_date || p.date || '', upload: p.upload_status || 'Pending', link: p.upload_link || '',
   }));
   return [...fromTasks, ...fromPosts];
 }
@@ -1361,12 +1361,15 @@ function renderUploads() {
       <td><input type="date" value="${it.schedDate}" onchange="updateUploadField('${it.table}','${it.id}','scheduled_upload_date',this.value)"
             style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);"></td>
       <td>${sel(it, 'upload_status', UPLOAD_STATUSES, it.upload)}</td>
-    </tr>`).join('') || `<tr><td colspan="5" class="empty-state">No videos waiting in Uploads.</td></tr>`;
+      <td style="white-space:nowrap;"><input type="url" value="${it.link}" placeholder="Paste link" onchange="updateUploadField('${it.table}','${it.id}','upload_link',this.value.trim())"
+            style="width:150px;font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
+          ${it.link ? `<a href="${it.link}" target="_blank" rel="noopener" style="font-size:12px;">↗</a>` : ''}</td>
+    </tr>`).join('') || `<tr><td colspan="6" class="empty-state">No videos waiting in Uploads.</td></tr>`;
 
   document.getElementById('uploads-body').innerHTML = `
     <div style="overflow-x:auto;">
       <table>
-        <thead><tr><th>Video Name</th><th>Exported &amp; Uploaded</th><th>Client Approval</th><th>Scheduled Upload Date</th><th>Upload Status</th></tr></thead>
+        <thead><tr><th>Video Name</th><th>Exported &amp; Uploaded</th><th>Client Approval</th><th>Scheduled Upload Date</th><th>Upload Status</th><th>Link</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -1388,6 +1391,12 @@ async function updateUploadField(table, id, field, value) {
   if (table === 'tasks') tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
   else posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
   if (field === 'upload_status' && value === 'Published') await addPublishedReelToAudit(table, id);
+  if (field === 'upload_link') {
+    const reel = clientReels.find(r => r.source_id === id);
+    if (reel && (await dbUpdate('client_reels', reel.id, { link: updates.upload_link }))) {
+      clientReels = clientReels.map(r => r.id === reel.id ? { ...r, link: updates.upload_link } : r);
+    }
+  }
   renderUploads();
 }
 
@@ -1403,10 +1412,11 @@ async function addPublishedReelToAudit(table, id) {
     client_name: src.client,
     title:       table === 'tasks' ? src.name : (src.content_type || 'Reel'),
     posted_date: sched && sched <= today ? sched : today,
+    link:        src.upload_link || null,
     views:       0,
     source_id:   id,
   }, true);
-  if (saved) { clientReels.unshift(saved); toast('Added to Client Audit — update its views there.'); }
+  if (saved) { clientReels.unshift(saved); toast('Added to Client Audit — add its views & engagement there.'); }
 }
 
 
@@ -1592,15 +1602,16 @@ function renderClientAudit() {
   document.getElementById('ca-reels').innerHTML = `
     <div style="overflow-x:auto;">
       <table>
-        <thead><tr><th>Posted</th><th>Reel</th><th>Views</th><th>Views updated</th><th></th></tr></thead>
+        <thead><tr><th>Posted</th><th>Reel</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Engagement</th><th>Updated</th><th></th></tr></thead>
         <tbody>${reels.map(r => `<tr>
           <td>${fmt(r.posted_date)}</td>
           <td style="font-weight:600;">${r.link ? `<a href="${r.link}" target="_blank" rel="noopener">${r.title || 'Reel'} ↗</a>` : (r.title || 'Reel')}</td>
-          <td><input type="number" min="0" value="${r.views || 0}" onchange="updateReelViews('${r.id}', this.value)"
-                style="width:110px;font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);"></td>
+          ${['views', 'likes', 'comments', 'shares', 'saves'].map(f => `<td><input type="number" min="0" value="${r[f] || 0}" onchange="updateReelField('${r.id}', '${f}', this.value)"
+                style="width:${f === 'views' ? 100 : 70}px;font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);"></td>`).join('')}
+          <td style="font-weight:600;">${fmtNum(reelEngagement(r))}<div style="font-size:10px;color:var(--muted);">${engagementRate(r)}</div></td>
           <td style="font-size:12px;color:${r.views_updated_at && r.views_updated_at.slice(0, 10) > weekAgo ? 'var(--muted)' : 'var(--danger)'};">${r.views_updated_at ? fmt(r.views_updated_at) : 'never'}</td>
           <td><button class="btn btn-sm btn-danger" onclick="deleteReel('${r.id}')">✕</button></td>
-        </tr>`).join('') || '<tr><td colspan="5" class="empty-state">No reels added yet.</td></tr>'}</tbody>
+        </tr>`).join('') || '<tr><td colspan="10" class="empty-state">No reels added yet.</td></tr>'}</tbody>
       </table>
     </div>`;
 
@@ -1621,6 +1632,8 @@ function renderClientMonthlyReport() {
     .sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
   const totalViews = reels.reduce((s, r) => s + Number(r.views || 0), 0);
   const avgViews   = reels.length ? Math.round(totalViews / reels.length) : 0;
+  const totalEng   = reels.reduce((s, r) => s + reelEngagement(r), 0);
+  const engRate    = totalViews ? (totalEng / totalViews * 100).toFixed(1) + '%' : '—';
   const [y, m] = month.split('-').map(Number);
   const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
@@ -1631,14 +1644,16 @@ function renderClientMonthlyReport() {
       <div class="mcard success"><div class="mcard-label">Followers gained</div><div class="mcard-val">${gain !== null ? changeTag(gain) : '—'}</div><div class="mcard-sub">${start && end && start !== end ? fmtNum(start.followers) + ' → ' + fmtNum(end.followers) : 'need 2+ weekly entries'}</div></div>
       <div class="mcard info"><div class="mcard-label">Reels posted</div><div class="mcard-val">${reels.length}</div></div>
       <div class="mcard warning"><div class="mcard-label">Total views</div><div class="mcard-val">${fmtNum(totalViews)}</div><div class="mcard-sub">avg ${fmtNum(avgViews)} per reel</div></div>
+      <div class="mcard success"><div class="mcard-label">Total engagement</div><div class="mcard-val">${fmtNum(totalEng)}</div><div class="mcard-sub">${engRate} engagement rate</div></div>
     </div>
     <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Reels this month (most viewed first)</div>
     <div style="overflow-x:auto;">
       <table>
-        <thead><tr><th>#</th><th>Reel</th><th>Posted</th><th>Views</th></tr></thead>
+        <thead><tr><th>#</th><th>Reel</th><th>Posted</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. Rate</th></tr></thead>
         <tbody>${reels.map((r, i) => `<tr>
           <td>${i === 0 ? '🏆' : i + 1}</td><td style="font-weight:600;">${r.title || 'Reel'}</td><td>${fmt(r.posted_date)}</td><td>${fmtNum(r.views)}</td>
-        </tr>`).join('') || '<tr><td colspan="4" class="empty-state">No reels posted this month.</td></tr>'}</tbody>
+          <td>${fmtNum(r.likes)}</td><td>${fmtNum(r.comments)}</td><td>${fmtNum(r.shares)}</td><td>${fmtNum(r.saves)}</td><td>${engagementRate(r).replace(' rate', '') || '—'}</td>
+        </tr>`).join('') || '<tr><td colspan="9" class="empty-state">No reels posted this month.</td></tr>'}</tbody>
       </table>
     </div>`;
 }
@@ -1688,11 +1703,15 @@ async function addReel() {
   renderClientAudit();
 }
 
-async function updateReelViews(id, value) {
-  const updates = { views: Number(value || 0), views_updated_at: new Date().toISOString() };
+// Engagement = likes + comments + shares + saves; rate = engagement ÷ views
+function reelEngagement(r) { return ['likes', 'comments', 'shares', 'saves'].reduce((s, f) => s + Number(r[f] || 0), 0); }
+function engagementRate(r) { return Number(r.views) ? (reelEngagement(r) / Number(r.views) * 100).toFixed(1) + '% rate' : ''; }
+
+async function updateReelField(id, field, value) {
+  const updates = { [field]: Number(value || 0), views_updated_at: new Date().toISOString() };
   if (!(await dbUpdate('client_reels', id, updates))) return;
   clientReels = clientReels.map(r => r.id === id ? { ...r, ...updates } : r);
-  toast('Views updated.');
+  toast('Saved.');
   renderClientAudit();
 }
 
