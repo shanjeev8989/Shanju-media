@@ -1709,8 +1709,9 @@ function renderTeam() {
     const active   = mt.length + mp.length;
     const ov       = mt.filter(t => daysDiff(t.deadline) < 0).length
                    + mp.filter(p => daysDiff(p.date) < 0).length;
-    const done     = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && (t.done || t.status === 'Exported')).length
-                   + posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow && captionToStatus(p.caption_status) === 'Exported').length;
+    // Exported count — this month only
+    const done     = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && (t.done || t.status === 'Exported') && expDate(t).startsWith(monthPfx)).length
+                   + posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow && captionToStatus(p.caption_status) === 'Exported' && expDate(p).startsWith(monthPfx)).length;
     const caption  = mt.filter(t => t.status === 'Sent for Caption').length
                    + mp.filter(p => captionToStatus(p.caption_status) === 'Sent for Caption').length;
     return `<div class="person-card" onclick="showTeamDetail('${m}')">
@@ -1721,7 +1722,7 @@ function renderTeam() {
       <div class="person-stats">
         <div class="pstat"><div class="pstat-val">${active}</div><div class="pstat-label">Active</div></div>
         <div class="pstat"><div class="pstat-val" style="${ov ? 'color:var(--danger)' : ''}">${ov}</div><div class="pstat-label">Overdue</div></div>
-        <div class="pstat"><div class="pstat-val" style="color:var(--success);">${done}</div><div class="pstat-label">Exported</div></div>
+        <div class="pstat"><div class="pstat-val" style="color:var(--success);">${done}</div><div class="pstat-label">Exported (${monthLabel})</div></div>
         <div class="pstat"><div class="pstat-val" style="${caption ? 'color:var(--warning)' : ''}">${caption}</div><div class="pstat-label">For Caption</div></div>
       </div></div>`;
   }).join('');
@@ -1730,10 +1731,15 @@ function renderTeam() {
 function showTeamDetail(m) {
   const card = document.getElementById('team-detail-card');
   card.style.display = 'block';
-  document.getElementById('team-detail-name').textContent = `${memberEmoji(m)} ${m} — All Tasks`;
+  const now      = new Date();
+  const monthPfx = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  const monthLabel = now.toLocaleDateString('en-IN', { month: 'long' });
+  document.getElementById('team-detail-name').textContent = `${memberEmoji(m)} ${m} — ${monthLabel}`;
 
+  // This month only: unfinished work + work exported this month (older exported work is hidden)
+  const thisMonth = item => item.status === 'Exported' || item.done ? expDate(item).startsWith(monthPfx) : true;
   const mLow = m.trim().toLowerCase();
-  const taskRows = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow).map(t =>
+  const taskRows = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && thisMonth(t)).map(t =>
     `<tr>
       <td style="font-weight:600;">${t.client}</td>
       <td>${t.name}</td>
@@ -1742,7 +1748,8 @@ function showTeamDetail(m) {
       <td style="font-size:11px;color:var(--muted);">${t.next_step || ''}</td>
     </tr>`
   );
-  const postRows = posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow).map(p =>
+  const postRows = posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow
+      && thisMonth({ status: captionToStatus(p.caption_status), status_updated_at: p.status_updated_at, created_at: p.created_at })).map(p =>
     `<tr>
       <td style="font-weight:600;">${p.client}</td>
       <td>${(p.content_type || 'Post') + ' 📅'}</td>
@@ -1754,7 +1761,7 @@ function showTeamDetail(m) {
   const allRows = [...taskRows, ...postRows];
 
   document.getElementById('team-detail-body').innerHTML = allRows.join('') ||
-    `<tr><td colspan="5" class="empty-state">No tasks.</td></tr>`;
+    `<tr><td colspan="5" class="empty-state">No tasks this month.</td></tr>`;
   card.scrollIntoView({ behavior: 'smooth' });
 }
 
