@@ -1494,6 +1494,15 @@ function overdueUpdates(rec) {
   return out;
 }
 
+// Saves the time a section (before/after lunch) first had every task updated
+function sectionDoneStamps(rec, before, after) {
+  const now = new Date().toISOString();
+  const out = {};
+  if (!rec.before_lunch_done_at && before.length && before.every(t => t.status)) out.before_lunch_done_at = now;
+  if (!rec.after_lunch_done_at  && after.length  && after.every(t => t.status))  out.after_lunch_done_at  = now;
+  return out;
+}
+
 function checkInPill(ts) {
   if (!ts) return '';
   return isLateCheckIn(ts)
@@ -3634,11 +3643,12 @@ async function saveEodProgress() {
   }));
   const before = collect(rec.before_lunch || [], 'before');
   const after  = collect(rec.after_lunch  || [], 'after');
+  const stamps = sectionDoneStamps(rec, before, after);
 
-  const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after });
+  const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after, ...stamps });
   if (ok) {
     const idx = dailyUpdates.findIndex(d => d.id === rec.id);
-    dailyUpdates[idx] = { ...rec, before_lunch: before, after_lunch: after };
+    dailyUpdates[idx] = { ...rec, before_lunch: before, after_lunch: after, ...stamps };
     toast('Progress saved — submit when all done.');
   }
 }
@@ -3656,18 +3666,28 @@ async function saveEodUpdate() {
 
   const before = collect(rec.before_lunch || [], 'before');
   const after  = collect(rec.after_lunch  || [], 'after');
+  const stamps = sectionDoneStamps(rec, before, after);
 
-  const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after, eod_done: true });
+  const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after, eod_done: true, ...stamps });
   if (ok) {
     const idx = dailyUpdates.findIndex(d => d.id === rec.id);
-    dailyUpdates[idx] = { ...rec, before_lunch: before, after_lunch: after, eod_done: true };
+    dailyUpdates[idx] = { ...rec, before_lunch: before, after_lunch: after, eod_done: true, ...stamps };
     toast('EOD update saved!');
     renderDailyUpdate();
   }
 }
 
 // Founder view of the Attendance page: everyone's check-in time and today's tasks
+let attendanceTab = 'today';
+let attendanceReportMonth = '';
+
+function attendanceTabs() {
+  const b = (id, label) => `<button class="btn btn-sm ${attendanceTab === id ? 'btn-primary' : ''}" onclick="attendanceTab='${id}';renderDailyUpdate()">${label}</button>`;
+  return `<div class="btn-row" style="gap:6px;margin-bottom:14px;">${b('today', '📅 Today')}${b('report', '📈 Report')}</div>`;
+}
+
 function renderAttendanceOverview(todayStr) {
+  if (attendanceTab === 'report') { renderAttendanceReport(); return; }
   const icon = st => st === 'completed' ? '✅' : st === 'in_progress' ? '🔄' : st === 'not_done' ? '❌' : '⏳';
   const section = (label, list, overdue, due) => `
     <div style="font-size:11px;font-weight:700;color:${overdue ? 'var(--danger)' : 'var(--muted)'};text-transform:uppercase;margin:8px 0 4px;">
@@ -3678,7 +3698,7 @@ function renderAttendanceOverview(todayStr) {
     </div>`).join('') || '<div style="font-size:12px;color:var(--muted);">None</div>'}`;
 
   const members = teamProfiles.filter(p => p.role !== 'owner').map(p => p.name);
-  document.getElementById('daily-update-body').innerHTML = `
+  document.getElementById('daily-update-body').innerHTML = attendanceTabs() + `
     <div style="font-size:12px;color:var(--muted);margin-bottom:12px;">
       Attendance due by 10:45 AM · Before-lunch tasks updated by 2:30 PM · After-lunch tasks updated by 6:00 PM
     </div>` + members.map(name => {
@@ -3695,6 +3715,95 @@ function renderAttendanceOverview(todayStr) {
           : section('Before Lunch', rec.before_lunch, od.before, '2:30 PM') + section('After Lunch', rec.after_lunch, od.after, '6:00 PM')}
       </div></div>`;
   }).join('') || '<div class="empty-state">No team members yet.</div>';
+}
+
+// Founder report: per person, for a month — attendance and task updates, on time or late
+async function renderAttendanceReport() {
+  const body = document.getElementById('daily-update-body');
+  if (!attendanceReportMonth) attendanceReportMonth = localDateStr().slice(0, 7);
+  const month = attendanceReportMonth;
+  body.innerHTML = attendanceTabs() + '<div class="loading"><div class="spinner"></div>Loading report...</div>';
+
+  // Daily updates normally only load the last 7 days — fetch the whole month here
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(y, m, 0).getDate();
+  const { data, error } = await sb.from('daily_updates').select('*')
+    .gte('update_date', month + '-01').lte('update_date', `${month}-${String(lastDay).padStart(2, '0')}`);
+  if (error) { body.innerHTML = attendanceTabs() + `<div class="empty-state">Could not load report: ${error.message}</div>`; return; }
+  if (attendanceTab !== 'report' || attendanceReportMonth !== month) return; // user switched away while loading
+
+  // Working days so far (Mon–Sat), up to yesterday; today counts only if someone filed
+  const today = localDateStr();
+  const workDays = [];
+  for (let d = 1; d <= lastDay; d++) {
+    const ds = `${month}-${String(d).padStart(2, '0')}`;
+    if (ds >= today) break;
+    if (new Date(y, m - 1, d).getDay() !== 0) workDays.push(ds);
+  }
+
+  // On time = done on the same day before the deadline. Old records without a time count as on time if filled.
+  const minsOf = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+  const sectionResult = (list, doneAt, due, day) => {
+    if (!list || !list.length) return 'none';
+    if (!list.every(t => t.status)) return 'missed';
+    if (!doneAt) return 'ontime';
+    const doneDay = localDateStr(new Date(doneAt));
+    return doneDay < day || (doneDay === day && minsOf(doneAt) <= due) ? 'ontime' : 'late';
+  };
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+  const cell = (on, late, miss) => `<span style="color:var(--success);font-weight:700;">${on}</span> / <span style="color:var(--warning);font-weight:700;">${late}</span> / <span style="color:var(--danger);font-weight:700;">${miss}</span>`;
+
+  const members = teamProfiles.filter(p => p.role !== 'owner').map(p => p.name);
+  const rows = members.map(name => {
+    const recs = (data || []).filter(r => r.member_name === name && r.morning_done);
+    const dates = new Set(recs.map(r => r.update_date));
+    const present = recs.length;
+    const daysCounted = workDays.length + (dates.has(today) ? 1 : 0);
+    const absent  = Math.max(0, workDays.filter(d => !dates.has(d)).length);
+    const late    = recs.filter(r => r.checked_in_at && isLateCheckIn(r.checked_in_at)).length;
+    const onTime  = present - late;
+    const b = { ontime: 0, late: 0, missed: 0 }, a = { ontime: 0, late: 0, missed: 0 };
+    recs.filter(r => !r.is_shoot_day).forEach(r => {
+      const br = sectionResult(r.before_lunch, r.before_lunch_done_at, BEFORE_LUNCH_DUE, r.update_date);
+      const ar = sectionResult(r.after_lunch,  r.after_lunch_done_at,  AFTER_LUNCH_DUE, r.update_date);
+      if (b[br] !== undefined && !(r.update_date === today && br === 'missed')) b[br]++;
+      if (a[ar] !== undefined && !(r.update_date === today && ar === 'missed')) a[ar]++;
+    });
+    const score = pct(onTime, daysCounted);
+    return `<tr>
+      <td style="font-weight:600;">${avBadge(name)}</td>
+      <td>${present} / ${daysCounted}</td>
+      <td>${cell(onTime, late, absent)}</td>
+      <td>${cell(b.ontime, b.late, b.missed)}</td>
+      <td>${cell(a.ontime, a.late, a.missed)}</td>
+      <td style="font-weight:700;">${score}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty-state">No team members yet.</td></tr>';
+
+  body.innerHTML = attendanceTabs() + `
+    <div class="card" style="padding:0;">
+      <div class="card-header">
+        <span class="card-title">📈 Attendance &amp; Daily Update Report</span>
+        <input type="month" value="${month}" onchange="attendanceReportMonth=this.value;renderAttendanceReport()"
+          style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;">
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr>
+            <th>Name</th><th>Days Present</th>
+            <th>Attendance<br><span style="font-weight:400;font-size:10px;">on time / late / absent</span></th>
+            <th>Before Lunch (2:30 PM)<br><span style="font-weight:400;font-size:10px;">on time / late / not updated</span></th>
+            <th>After Lunch (6:00 PM)<br><span style="font-weight:400;font-size:10px;">on time / late / not updated</span></th>
+            <th>On-time Attendance</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div style="padding:10px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--border);">
+        Working days = Monday to Saturday up to yesterday (today counts once filed). Shoot days count as present; task updates are skipped for them.
+        Days before this report was added have no update times, so filled updates from those days count as on time.
+      </div>
+    </div>`;
 }
 
 // ---- TEAM DAILY ----

@@ -1,3 +1,12 @@
+## Step 18 — Task update times for the attendance report (run after Step 17)
+
+```sql
+ALTER TABLE daily_updates ADD COLUMN IF NOT EXISTS before_lunch_done_at timestamptz;
+ALTER TABLE daily_updates ADD COLUMN IF NOT EXISTS after_lunch_done_at  timestamptz;
+```
+
+---
+
 ## Step 17 — Content Team role (run after Step 16)
 
 ```sql
