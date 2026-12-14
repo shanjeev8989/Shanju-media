@@ -131,6 +131,7 @@
     <div class="nav-item" data-section="founder" onclick="nav('ideas',this)"><span class="nav-icon">💡</span> Ideas</div>
     <div class="nav-item" data-section="founder" onclick="nav('client-followup',this)"><span class="nav-icon">🤝</span> Client Follow-Up</div>
     <div class="nav-item" data-section="founder" onclick="nav('performance',this)"><span class="nav-icon">🏆</span> Performance</div>
+    <div class="nav-item" data-section="founder" onclick="nav('members',this)"><span class="nav-icon">👤</span> Team Members</div>
 
     <div class="nav-section" data-section="finance">Finance</div>
     <div class="nav-item" data-section="finance" onclick="nav('payments',this)">
@@ -679,6 +680,19 @@
     </div>
 
     <!-- =====================================================
+         TEAM MEMBERS PAGE (founder only) — remove people
+         ===================================================== -->
+    <div class="page" id="page-members">
+      <div class="topbar">
+        <div>
+          <div class="page-title">👤 Team Members</div>
+          <div class="page-sub">Remove people who no longer need access</div>
+        </div>
+      </div>
+      <div class="card" style="max-width:720px;"><div class="card-body" id="members-body"></div></div>
+    </div>
+
+    <!-- =====================================================
          PERFORMANCE PAGE (founder only)
          ===================================================== -->
     <div class="page" id="page-performance">
@@ -1170,7 +1184,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 
 </body>
 </html>

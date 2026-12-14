@@ -237,7 +237,7 @@ async function dbDelete(table, id) {
 function nav(id, el) {
   const role = currentProfile?.role;
   // Finance + founder pages: owner only
-  if ((id === 'payments' || id === 'invoices' || id === 'client-followup' || id === 'performance' || id === 'founder-panel') && role !== 'owner') {
+  if ((id === 'payments' || id === 'invoices' || id === 'client-followup' || id === 'performance' || id === 'founder-panel' || id === 'members') && role !== 'owner') {
     toast('Access restricted — visible to Owner only.');
     return;
   }
@@ -273,6 +273,7 @@ function renderPage(id) {
   else if (id === 'team-daily')      renderTeamDaily();
   else if (id === 'performance')     renderPerformance();
   else if (id === 'founder-panel')   renderFounderPanel();
+  else if (id === 'members')         renderMembers();
   else if (id === 'ideas')           renderIdeas();
   else if (id === 'expenses')        renderExpenses();
 }
@@ -496,6 +497,35 @@ async function rejectUser(id) {
   await dbDelete('profiles', id);
   pendingUsers = pendingUsers.filter(u => u.id !== id);
   renderDash();
+}
+
+// ---- TEAM MEMBERS (owner only) ----
+// Removing a member deletes their profile, so they can no longer log in.
+// Their past tasks, posts and daily updates are kept.
+function renderMembers() {
+  const list = teamProfiles.slice().sort((a, b) => a.name.localeCompare(b.name));
+  document.getElementById('members-body').innerHTML = list.map(u => `
+    <div class="alert-row">
+      <div style="flex:1;">
+        <div style="font-size:13px;font-weight:600;">${avBadge(u.name)}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px;">Role: <strong>${u.role}</strong></div>
+      </div>
+      ${u.id === currentProfile?.id
+        ? '<span class="pill pill-neutral">You</span>'
+        : `<button class="btn btn-sm btn-danger" onclick="removeMember('${u.id}')">✕ Remove</button>`}
+    </div>`).join('') || '<div class="empty-state">No team members.</div>';
+}
+
+async function removeMember(id) {
+  const u = teamProfiles.find(p => p.id === id);
+  if (!u || id === currentProfile?.id) return;
+  if (!confirm(`Remove ${u.name} from the team?\n\nThey will no longer be able to log in. Their past work stays in the app.`)) return;
+  const ok = await dbDelete('profiles', id);
+  if (!ok) return;
+  teamProfiles = teamProfiles.filter(p => p.id !== id);
+  populateEditorDropdown();
+  populateTeamDropdowns();
+  renderMembers();
 }
 
 function switchLoginTab(tab) {
