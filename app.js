@@ -1287,9 +1287,9 @@ function renderUploads() {
     <div class="mcard danger"><div class="mcard-label">Overdue to Publish</div><div class="mcard-val">${cnt(i => i.schedDate && i.schedDate < todayStr)}</div></div>`;
 
   let items = showPublished ? all : open;
-  // Urgent items first, then oldest export first
+  // Most recent uploads first (urgent ones are still highlighted in red)
   items = items.map(i => ({ ...i, next: uploadNextStep(i) }))
-    .sort((a, b) => (b.next.urgent - a.next.urgent) || (a.exported || '').localeCompare(b.exported || ''));
+    .sort((a, b) => (b.exported || '').localeCompare(a.exported || ''));
 
   const sel = (it, field, opts, val) => `<select onchange="updateUploadField('${it.table}','${it.id}','${field}',this.value)"
       style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
