@@ -613,6 +613,9 @@ function renderDash() {
         } else if (!rec?.checked_in_at && !rec?.morning_done && pastCutoff) {
           rows.push(`<div class="alert-row"><div class="adot adot-yellow"></div><div style="flex:1;font-size:13px;"><strong>${p.name}</strong> has not marked attendance yet</div></div>`);
         }
+        const od = overdueUpdates(rec);
+        if (od.before) rows.push(`<div class="alert-row"><div class="adot adot-red"></div><div style="flex:1;font-size:13px;"><strong>${p.name}</strong> has not updated before-lunch tasks (due 2:30 PM)</div></div>`);
+        if (od.after)  rows.push(`<div class="alert-row"><div class="adot adot-red"></div><div style="flex:1;font-size:13px;"><strong>${p.name}</strong> has not updated after-lunch tasks (due 6:00 PM)</div></div>`);
       });
     }
     lateCard.style.display = rows.length ? 'block' : 'none';
@@ -1448,6 +1451,20 @@ function fmtNum(n) { return Number(n || 0).toLocaleString('en-IN'); }
 const ATTENDANCE_LATE_AFTER = 10 * 60 + 45; // minutes past midnight
 function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }) : '—'; }
 function isLateCheckIn(ts) { if (!ts) return false; const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() > ATTENDANCE_LATE_AFTER; }
+// Task update deadlines: before-lunch tasks by 2:30 PM, after-lunch tasks by 6:00 PM
+const BEFORE_LUNCH_DUE = 14 * 60 + 30;
+const AFTER_LUNCH_DUE  = 18 * 60;
+function minutesNow() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+// A section is "missing" if it has tasks and any of them has no status yet, and its deadline has passed
+function overdueUpdates(rec) {
+  const pending = list => (list || []).some(t => !t.status);
+  const out = { before: false, after: false };
+  if (!rec || !rec.morning_done || rec.is_shoot_day) return out;
+  out.before = minutesNow() > BEFORE_LUNCH_DUE && pending(rec.before_lunch);
+  out.after  = minutesNow() > AFTER_LUNCH_DUE  && pending(rec.after_lunch);
+  return out;
+}
+
 function checkInPill(ts) {
   if (!ts) return '';
   return isLateCheckIn(ts)
@@ -3226,6 +3243,9 @@ function renderDailyUpdate() {
   const dateLabel = new Date(todayStr + 'T00:00:00').toLocaleDateString('en-IN', { weekday:'long', day:'numeric', month:'long' });
   document.getElementById('daily-sub').textContent = dateLabel;
 
+  // Founder doesn't file attendance — show the team's attendance and work instead
+  if (currentProfile?.role === 'owner') { renderAttendanceOverview(todayStr); return; }
+
   // Carry-overs: tasks from yesterday that weren't completed
   const carryovers = [];
   if (yesterRec) {
@@ -3377,6 +3397,13 @@ function renderDailyUpdate() {
     html = `<div class="alert-row" style="background:${late ? '#fee2e2' : '#ecfdf5'};border-radius:8px;margin-bottom:12px;">
       <div style="font-size:13px;font-weight:600;color:${late ? '#b91c1c' : '#065f46'};">
         ${late ? '⏰ Attendance marked late' : '✅ Attendance marked'} at ${fmtTime(myRec.checked_in_at)}${late ? ' (after 10:45 AM)' : ''}
+      </div></div>` + html;
+  }
+  const myOd = overdueUpdates(myRec);
+  if (myOd.before || myOd.after) {
+    html = `<div class="alert-row" style="background:#fee2e2;border-radius:8px;margin-bottom:12px;">
+      <div style="font-size:13px;font-weight:600;color:#b91c1c;">
+        ⚠ ${[myOd.before ? 'Before-lunch tasks were due by 2:30 PM' : '', myOd.after ? 'After-lunch tasks were due by 6:00 PM' : ''].filter(Boolean).join(' · ')} — update their status below and click Save.
       </div></div>` + html;
   }
   document.getElementById('daily-update-body').innerHTML = html;
@@ -3608,6 +3635,37 @@ async function saveEodUpdate() {
     toast('EOD update saved!');
     renderDailyUpdate();
   }
+}
+
+// Founder view of the Attendance page: everyone's check-in time and today's tasks
+function renderAttendanceOverview(todayStr) {
+  const icon = st => st === 'completed' ? '✅' : st === 'in_progress' ? '🔄' : st === 'not_done' ? '❌' : '⏳';
+  const section = (label, list, overdue, due) => `
+    <div style="font-size:11px;font-weight:700;color:${overdue ? 'var(--danger)' : 'var(--muted)'};text-transform:uppercase;margin:8px 0 4px;">
+      ${label} ${overdue ? `· not updated (due ${due})` : ''}</div>
+    ${(list || []).map(t => `<div style="font-size:13px;padding:2px 0;display:flex;gap:6px;">
+      <span>${icon(t.status)}</span><span style="flex:1;">${t.task}</span>
+      ${t.reason ? `<span style="font-size:11px;color:var(--muted);font-style:italic;">${t.reason}</span>` : ''}
+    </div>`).join('') || '<div style="font-size:12px;color:var(--muted);">None</div>'}`;
+
+  const members = teamProfiles.filter(p => p.role !== 'owner').map(p => p.name);
+  document.getElementById('daily-update-body').innerHTML = `
+    <div style="font-size:12px;color:var(--muted);margin-bottom:12px;">
+      Attendance due by 10:45 AM · Before-lunch tasks updated by 2:30 PM · After-lunch tasks updated by 6:00 PM
+    </div>` + members.map(name => {
+    const rec = dailyUpdates.find(d => d.member_name === name && d.update_date === todayStr);
+    if (!rec || !rec.morning_done) {
+      return `<div class="card" style="margin-bottom:12px;"><div class="card-header">
+        <span class="card-title">${name}</span><span class="pill pill-danger">Not marked</span></div></div>`;
+    }
+    const od = overdueUpdates(rec);
+    return `<div class="card" style="margin-bottom:12px;${od.before || od.after ? 'border:2px solid var(--danger);' : ''}">
+      <div class="card-header"><span class="card-title">${name}</span>${checkInPill(rec.checked_in_at) || '<span class="pill pill-success">Marked</span>'}</div>
+      <div class="card-body">
+        ${rec.is_shoot_day ? '<div style="font-size:13px;color:#15803d;font-weight:600;">🎬 Shoot Day</div>'
+          : section('Before Lunch', rec.before_lunch, od.before, '2:30 PM') + section('After Lunch', rec.after_lunch, od.after, '6:00 PM')}
+      </div></div>`;
+  }).join('') || '<div class="empty-state">No team members yet.</div>';
 }
 
 // ---- TEAM DAILY ----
