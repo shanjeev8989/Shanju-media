@@ -1200,6 +1200,8 @@ function postAsTask(p) {
     done:      false,
     client_approval: p.client_approval,
     upload_status:   p.upload_status,
+    created_at:        p.created_at,
+    status_updated_at: p.status_updated_at,
   };
 }
 
@@ -1254,15 +1256,24 @@ async function deleteTask(id) {
 
 
 // ---- 8. KANBAN ----
+// Belongs to the current month: exported this month, or (if not exported) created or due this month
+function currentMonthPfx() { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`; }
+function inCurrentMonth(item) {
+  const m = currentMonthPfx();
+  if (item.status === 'Exported' || item.done) return expDate(item).startsWith(m);
+  return (item.created_at || '').startsWith(m) || (item.deadline || '').startsWith(m);
+}
+
 function renderKanban() {
   // 'Exported' videos show in the Client Approval column until they are Published
   const cols = ['Active', 'Sent for Caption', 'Exported'];
   const colTitle = { 'Exported': 'Client Approval' };
 
+  // Current month only
   const allItems = [
     ...tasks,
     ...posts.filter(p => p.assigned_editor).map(postAsTask),
-  ];
+  ].filter(inCurrentMonth);
 
   document.getElementById('kanban-board').innerHTML = cols.map(col => {
     let cards = allItems.filter(t => t.status === col);
@@ -3090,8 +3101,9 @@ function getMemberStats(name) {
                       + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(todayStr)).length;
   const monthExported = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Exported' && expDate(t).startsWith(monthPfx)).length
                       + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(monthPfx)).length;
-  const overdue  = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done && t.deadline && t.deadline < todayStr).length;
-  const active   = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done).length;
+  // Current month only
+  const overdue  = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done && t.deadline && t.deadline < todayStr && inCurrentMonth(t)).length;
+  const active   = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done && inCurrentMonth(t)).length;
   const duToday  = dailyUpdates.some(d => d.member_name === name && d.update_date === todayStr && d.morning_done);
 
   // Flags
