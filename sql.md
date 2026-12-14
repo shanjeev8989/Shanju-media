@@ -1,3 +1,25 @@
+## Step 14 — Clients list (run after Step 13)
+
+```sql
+CREATE TABLE IF NOT EXISTS clients (
+  id         uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  created_at timestamptz DEFAULT now(),
+  name       text NOT NULL UNIQUE
+);
+
+ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "auth_all" ON clients FOR ALL
+  USING (auth.role() = 'authenticated')
+  WITH CHECK (auth.role() = 'authenticated');
+
+-- Fill the list with every client already used in tasks
+INSERT INTO clients (name)
+  SELECT DISTINCT trim(client) FROM tasks WHERE client IS NOT NULL AND trim(client) <> ''
+  ON CONFLICT (name) DO NOTHING;
+```
+
+---
+
 ## Step 13 — Uploads: client approval + publishing (run after Step 12)
 
 ```sql

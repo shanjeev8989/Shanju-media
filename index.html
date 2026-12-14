@@ -117,6 +117,7 @@
     <div class="nav-item" data-section="work" onclick="nav('all-tasks',this)"><span class="nav-icon">📋</span> All Tasks</div>
     <div class="nav-item" data-section="work" onclick="nav('kanban',this)">   <span class="nav-icon">🗂️</span> Kanban Board</div>
     <div class="nav-item" data-section="work" onclick="nav('uploads',this)">  <span class="nav-icon">📤</span> Uploads</div>
+    <div class="nav-item" data-section="work" onclick="nav('clients',this)">  <span class="nav-icon">🏢</span> Clients</div>
     <div class="nav-item" data-section="work" onclick="nav('team',this)">     <span class="nav-icon">👥</span> Team View</div>
     <div class="nav-item" data-section="work" onclick="nav('team-daily',this)"><span class="nav-icon">📊</span> Team Daily</div>
 
@@ -362,6 +363,28 @@
       <div class="kanban" id="kanban-board"></div>
     </div>
 
+
+    <!-- =====================================================
+         CLIENTS PAGE — the only place to add clients (owner + manager)
+         ===================================================== -->
+    <div class="page" id="page-clients">
+      <div class="topbar">
+        <div>
+          <div class="page-title">🏢 Clients</div>
+          <div class="page-sub">Only clients listed here can be picked when adding a task</div>
+        </div>
+      </div>
+      <div class="card" style="max-width:720px;">
+        <div class="card-body">
+          <div style="display:flex;gap:8px;margin-bottom:14px;">
+            <input id="cl-name" placeholder="New client name" onkeydown="if(event.key==='Enter')addClient()"
+              style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <button class="btn btn-primary btn-sm" onclick="addClient()">+ Add Client</button>
+          </div>
+          <div id="clients-body"></div>
+        </div>
+      </div>
+    </div>
 
     <!-- =====================================================
          UPLOADS PAGE — exported videos: client approval + publishing
@@ -809,7 +832,7 @@
   <div class="modal">
     <div class="modal-title">➕ Add Task</div>
     <div class="form-grid">
-      <div class="fg"><label>Client</label><input id="t-client" placeholder="e.g. Ramraj"></div>
+      <div class="fg"><label>Client</label><select id="t-client"></select></div>
       <div class="fg"><label>Task Name</label><input id="t-name" placeholder="e.g. Reel 2 Edit"></div>
       <div class="fg"><label>Type</label>
         <select id="t-type">
@@ -1184,7 +1207,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 
 </body>
 </html>

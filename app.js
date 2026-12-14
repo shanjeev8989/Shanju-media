@@ -30,6 +30,7 @@ let clientFollowups = [], clientReviews = [];
 let dailyUpdates = [];
 let expenses = [];
 let ideas = [];
+let clients = []; // master client list — managed on the Clients page
 let teamDailyViewDate   = new Date().toISOString().split('T')[0];
 let dailyMonthView      = new Date().toISOString().slice(0, 7); // "YYYY-MM"
 let teamProfiles = []; // all approved profiles — used for editor dropdown
@@ -136,6 +137,11 @@ async function loadAll(silent = false) {
       const { data: ideasData, error: ideasErr } = await sb.from('ideas').select('*').order('created_at', { ascending: false });
       if (!ideasErr) ideas = ideasData || [];
     } catch (e5) { ideas = []; }
+    // Clients (master list)
+    try {
+      const { data: clData, error: clErr } = await sb.from('clients').select('*').order('name');
+      if (!clErr) clients = clData || [];
+    } catch (e6) { clients = []; }
     // Only rebuild dropdowns and check pending users on full loads (not silent background refreshes)
     if (!silent) {
       populateEditorDropdown();
@@ -174,6 +180,14 @@ function populateEditorDropdown() {
 
 function populateTeamDropdowns() {
   const members = teamProfiles.map(p => p.name);
+
+  // Task modal — client dropdown, only clients from the Clients page
+  const tClient = document.getElementById('t-client');
+  if (tClient) {
+    tClient.innerHTML = clients.length
+      ? '<option value="">— Select client —</option>' + clients.map(c => `<option value="${c.name}">${c.name}</option>`).join('')
+      : '<option value="">No clients yet — add them on the Clients page</option>';
+  }
 
   // Task modal — owner dropdown, default to current user
   const tOwner = document.getElementById('t-owner');
@@ -242,7 +256,7 @@ function nav(id, el) {
     return;
   }
   // Work pages (All Tasks, Kanban, Team, Team Daily): owner and manager only
-  const workPages = ['all-tasks','kanban','uploads','team','team-daily'];
+  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients'];
   if (workPages.includes(id) && role === 'editor') {
     toast('Access restricted.');
     return;
@@ -262,6 +276,7 @@ function renderPage(id) {
   else if (id === 'all-tasks') renderAllTasks();
   else if (id === 'kanban')    renderKanban();
   else if (id === 'uploads')   renderUploads();
+  else if (id === 'clients')   renderClients();
   else if (id === 'team')      renderTeam();
   else if (id === 'shoot-cal') renderShootCal();
   else if (id === 'post-cal')  renderPostCal();
@@ -1303,6 +1318,40 @@ async function updateUploadField(table, id, field, value) {
   renderUploads();
 }
 
+
+// ---- 8c. CLIENTS (owner + manager) ----
+// The only place clients are added. Task forms pick from this list.
+function renderClients() {
+  document.getElementById('clients-body').innerHTML = clients.map(c => `
+    <div class="alert-row">
+      <div style="flex:1;font-size:13px;font-weight:600;">${c.name}</div>
+      <div style="font-size:12px;color:var(--muted);margin-right:8px;">${tasks.filter(t => t.client === c.name).length} tasks</div>
+      <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>
+    </div>`).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
+}
+
+async function addClient() {
+  const input = document.getElementById('cl-name');
+  const name = input.value.trim();
+  if (!name) { toast('Enter a client name.'); return; }
+  if (clients.some(c => c.name.toLowerCase() === name.toLowerCase())) { toast('That client already exists.'); return; }
+  const saved = await dbInsert('clients', { name });
+  if (!saved) return;
+  clients.push(saved);
+  clients.sort((a, b) => a.name.localeCompare(b.name));
+  input.value = '';
+  populateTeamDropdowns();
+  renderClients();
+}
+
+async function deleteClient(id) {
+  const c = clients.find(x => x.id === id);
+  if (!c || !confirm(`Remove ${c.name} from the client list?\n\nTheir existing tasks are kept.`)) return;
+  if (!(await dbDelete('clients', id))) return;
+  clients = clients.filter(x => x.id !== id);
+  populateTeamDropdowns();
+  renderClients();
+}
 
 // ---- 9. TEAM ----
 function renderTeam() {
