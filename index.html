@@ -379,6 +379,60 @@
     </div>
 
     <!-- =====================================================
+         CLIENT AUDIT PAGE — weekly followers, reel views, monthly report
+         (opened from the 📊 Audit button on the Clients page)
+         ===================================================== -->
+    <div class="page" id="page-client-audit">
+      <div class="topbar">
+        <div>
+          <div class="page-title">📊 Client Audit</div>
+          <div class="page-sub">Weekly followers, reel views &amp; monthly report</div>
+        </div>
+        <div class="btn-row" style="gap:6px;">
+          <button class="btn btn-sm" onclick="nav('clients', null)">← Clients</button>
+          <select id="ca-client" onchange="changeAuditClient(this.value)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;"></select>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header"><span class="card-title">📅 Weekly Audit — Followers</span></div>
+        <div class="card-body">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <input type="date" id="ca-f-date" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <input type="number" id="ca-f-count" min="0" placeholder="Follower count" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <button class="btn btn-primary btn-sm" onclick="addFollowerEntry()">+ Add Weekly Count</button>
+          </div>
+          <div id="ca-weekly"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header"><span class="card-title">🎬 Reels &amp; Views</span><span style="font-size:11px;color:var(--muted);">Update views every week — red date = not updated in 7 days</span></div>
+        <div class="card-body">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <input id="ca-r-title" placeholder="Reel name" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <input id="ca-r-link" placeholder="Instagram link (optional)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <input type="date" id="ca-r-date" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <input type="number" id="ca-r-views" min="0" placeholder="Views" style="width:110px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <button class="btn btn-primary btn-sm" onclick="addReel()">+ Add Reel</button>
+          </div>
+          <div id="ca-reels"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">📈 Monthly Report</span>
+          <div class="btn-row" style="gap:6px;">
+            <input type="month" id="ca-month" onchange="renderClientMonthlyReport()" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <button class="btn btn-sm" onclick="printClientReport()">🖨 Print</button>
+          </div>
+        </div>
+        <div class="card-body"><div id="ca-report"></div></div>
+      </div>
+    </div>
+
+    <!-- =====================================================
          CLIENTS PAGE — the only place to add clients (owner + manager)
          ===================================================== -->
     <div class="page" id="page-clients">
@@ -1221,7 +1275,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 
 </body>
 </html>

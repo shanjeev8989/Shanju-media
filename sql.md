@@ -1,3 +1,33 @@
+## Step 15 — Client Audit: weekly followers + reel views (run after Step 14)
+
+```sql
+CREATE TABLE IF NOT EXISTS client_followers (
+  id          uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  created_at  timestamptz DEFAULT now(),
+  client_name text NOT NULL,
+  week_date   date NOT NULL,
+  followers   integer NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS client_reels (
+  id               uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  created_at       timestamptz DEFAULT now(),
+  client_name      text NOT NULL,
+  title            text,
+  link             text,
+  posted_date      date,
+  views            integer DEFAULT 0,
+  views_updated_at timestamptz
+);
+
+ALTER TABLE client_followers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE client_reels     ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "auth_all" ON client_followers FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+CREATE POLICY "auth_all" ON client_reels     FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+```
+
+---
+
 ## Step 14 — Clients list (run after Step 13)
 
 ```sql

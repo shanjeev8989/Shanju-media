@@ -33,6 +33,9 @@ let ideas = [];
 let clients = []; // master client list — managed on the Clients page
 let clientsLoaded = false; // true once the clients table loaded OK
 let archivedTasks = []; // tasks whose client is no longer on the Clients list
+let clientFollowers = []; // weekly follower counts per client
+let clientReels = [];     // reels per client with their views
+let auditClient = '';     // client open on the Client Audit page
 let teamDailyViewDate   = new Date().toISOString().split('T')[0];
 let dailyMonthView      = new Date().toISOString().slice(0, 7); // "YYYY-MM"
 let teamProfiles = []; // all approved profiles — used for editor dropdown
@@ -145,6 +148,15 @@ async function loadAll(silent = false) {
       if (!clErr) { clients = clData || []; clientsLoaded = true; }
     } catch (e6) { clients = []; }
     splitTasksByClient();
+    // Client audit — weekly followers + reel views
+    try {
+      const [cfw, crl] = await Promise.all([
+        sb.from('client_followers').select('*').order('week_date'),
+        sb.from('client_reels').select('*').order('posted_date', { ascending: false }),
+      ]);
+      if (!cfw.error) clientFollowers = cfw.data || [];
+      if (!crl.error) clientReels     = crl.data || [];
+    } catch (e7) { /* tables not created yet */ }
     // Only rebuild dropdowns and check pending users on full loads (not silent background refreshes)
     if (!silent) {
       populateEditorDropdown();
@@ -164,6 +176,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'pipeline')  renderPipeline();
       if (silentActivePage === 'uploads')   renderUploads();
       if (silentActivePage === 'completed-tasks') renderCompletedTasks();
+      if (silentActivePage === 'client-audit')    renderClientAudit();
       if (silentActivePage === 'ideas')     renderIdeas();
     }
   } catch (e) {
@@ -260,7 +273,7 @@ function nav(id, el) {
     return;
   }
   // Work pages (All Tasks, Kanban, Team, Team Daily): owner and manager only
-  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks'];
+  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks','client-audit'];
   if (workPages.includes(id) && role === 'editor') {
     toast('Access restricted.');
     return;
@@ -282,6 +295,7 @@ function renderPage(id) {
   else if (id === 'uploads')   renderUploads();
   else if (id === 'clients')   renderClients();
   else if (id === 'completed-tasks') renderCompletedTasks();
+  else if (id === 'client-audit')    renderClientAudit();
   else if (id === 'team')      renderTeam();
   else if (id === 'shoot-cal') renderShootCal();
   else if (id === 'post-cal')  renderPostCal();
@@ -1370,6 +1384,7 @@ function renderClients() {
     <div class="alert-row">
       <div style="flex:1;font-size:13px;font-weight:600;">${c.name}</div>
       <div style="font-size:12px;color:var(--muted);margin-right:8px;">${tasks.filter(t => t.client === c.name).length} tasks</div>
+      <button class="btn btn-sm" onclick="openClientAudit('${c.id}')">📊 Audit</button>
       <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>
     </div>`).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
 }
@@ -1397,6 +1412,188 @@ async function deleteClient(id) {
   splitTasksByClient();
   populateTeamDropdowns();
   renderClients();
+}
+
+// ---- 8d. CLIENT AUDIT (weekly followers, reel views, monthly report) ----
+
+// Today's date in local (India) time as YYYY-MM-DD
+function localDateStr(d = new Date()) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function fmtNum(n) { return Number(n || 0).toLocaleString('en-IN'); }
+function changeTag(n) {
+  if (n === null || n === undefined) return '<span style="color:var(--muted);">—</span>';
+  const col = n > 0 ? 'var(--success)' : n < 0 ? 'var(--danger)' : 'var(--muted)';
+  return `<span style="color:${col};font-weight:600;">${n > 0 ? '+' : ''}${fmtNum(n)}</span>`;
+}
+
+function openClientAudit(clientId) {
+  const c = clients.find(x => x.id === clientId);
+  if (!c) return;
+  auditClient = c.name;
+  nav('client-audit', null);
+}
+
+function renderClientAudit() {
+  // Client picker
+  const sel = document.getElementById('ca-client');
+  if (!auditClient && clients.length) auditClient = clients[0].name;
+  sel.innerHTML = clients.map(c => `<option value="${c.name}" ${c.name === auditClient ? 'selected' : ''}>${c.name}</option>`).join('');
+  const monthEl = document.getElementById('ca-month');
+  if (!monthEl.value) monthEl.value = localDateStr().slice(0, 7);
+  ['ca-f-date', 'ca-r-date'].forEach(id => { const el = document.getElementById(id); if (!el.value) el.value = localDateStr(); });
+
+  if (!auditClient) {
+    document.getElementById('ca-weekly').innerHTML = '<div class="empty-state">Add a client on the Clients page first.</div>';
+    document.getElementById('ca-reels').innerHTML = '';
+    document.getElementById('ca-report').innerHTML = '';
+    return;
+  }
+
+  const todayStr = localDateStr();
+  const weekAgo  = localDateStr(new Date(Date.now() - 7 * 86400000));
+  const fol   = clientFollowers.filter(f => f.client_name === auditClient).sort((a, b) => a.week_date.localeCompare(b.week_date));
+  const reels = clientReels.filter(r => r.client_name === auditClient);
+
+  // ---- Weekly audit ----
+  const last = fol[fol.length - 1];
+  const prev = fol[fol.length - 2];
+  const due  = !last || last.week_date <= weekAgo;
+  const weekReels = reels.filter(r => r.posted_date > weekAgo && r.posted_date <= todayStr);
+  const weekViews = weekReels.reduce((s, r) => s + Number(r.views || 0), 0);
+
+  document.getElementById('ca-weekly').innerHTML = `
+    ${due ? '<div class="alert-row" style="background:#fef3c7;border-radius:8px;margin-bottom:12px;"><div class="adot adot-yellow"></div><div style="font-size:13px;font-weight:600;">Weekly update due — enter this week\'s follower count below.</div></div>' : ''}
+    <div class="metric-grid" style="margin-bottom:14px;">
+      <div class="mcard purple"><div class="mcard-label">Followers now</div><div class="mcard-val">${last ? fmtNum(last.followers) : '—'}</div><div class="mcard-sub">${last ? 'as of ' + fmt(last.week_date) : 'no entries yet'}</div></div>
+      <div class="mcard success"><div class="mcard-label">Change vs last week</div><div class="mcard-val">${last && prev ? changeTag(last.followers - prev.followers) : '—'}</div></div>
+      <div class="mcard info"><div class="mcard-label">Reels — last 7 days</div><div class="mcard-val">${weekReels.length}</div><div class="mcard-sub">${fmtNum(weekViews)} views</div></div>
+    </div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>Week of</th><th>Followers</th><th>Change</th><th></th></tr></thead>
+        <tbody>${fol.slice().reverse().map((f, i, arr) => `<tr>
+          <td>${fmt(f.week_date)}</td>
+          <td style="font-weight:600;">${fmtNum(f.followers)}</td>
+          <td>${arr[i + 1] ? changeTag(f.followers - arr[i + 1].followers) : '—'}</td>
+          <td><button class="btn btn-sm btn-danger" onclick="deleteFollowerEntry('${f.id}')">✕</button></td>
+        </tr>`).join('') || '<tr><td colspan="4" class="empty-state">No follower counts yet.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+
+  // ---- Reels + views ----
+  document.getElementById('ca-reels').innerHTML = `
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>Posted</th><th>Reel</th><th>Views</th><th>Views updated</th><th></th></tr></thead>
+        <tbody>${reels.map(r => `<tr>
+          <td>${fmt(r.posted_date)}</td>
+          <td style="font-weight:600;">${r.link ? `<a href="${r.link}" target="_blank" rel="noopener">${r.title || 'Reel'} ↗</a>` : (r.title || 'Reel')}</td>
+          <td><input type="number" min="0" value="${r.views || 0}" onchange="updateReelViews('${r.id}', this.value)"
+                style="width:110px;font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);"></td>
+          <td style="font-size:12px;color:${r.views_updated_at && r.views_updated_at.slice(0, 10) > weekAgo ? 'var(--muted)' : 'var(--danger)'};">${r.views_updated_at ? fmt(r.views_updated_at) : 'never'}</td>
+          <td><button class="btn btn-sm btn-danger" onclick="deleteReel('${r.id}')">✕</button></td>
+        </tr>`).join('') || '<tr><td colspan="5" class="empty-state">No reels added yet.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+
+  renderClientMonthlyReport();
+}
+
+function renderClientMonthlyReport() {
+  const month = document.getElementById('ca-month').value;
+  if (!auditClient || !month) return;
+  const fol   = clientFollowers.filter(f => f.client_name === auditClient).sort((a, b) => a.week_date.localeCompare(b.week_date));
+  const before = fol.filter(f => f.week_date < month + '-01');
+  const inMonth = fol.filter(f => f.week_date.startsWith(month));
+  const start = before.length ? before[before.length - 1] : inMonth[0];
+  const end   = inMonth[inMonth.length - 1];
+  const gain  = start && end && start !== end ? end.followers - start.followers : null;
+
+  const reels = clientReels.filter(r => r.client_name === auditClient && (r.posted_date || '').startsWith(month))
+    .sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
+  const totalViews = reels.reduce((s, r) => s + Number(r.views || 0), 0);
+  const avgViews   = reels.length ? Math.round(totalViews / reels.length) : 0;
+  const [y, m] = month.split('-').map(Number);
+  const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
+  document.getElementById('ca-report').innerHTML = `
+    <div style="font-size:15px;font-weight:700;margin-bottom:12px;">${auditClient} — ${monthLabel}</div>
+    <div class="metric-grid" style="margin-bottom:14px;">
+      <div class="mcard purple"><div class="mcard-label">Followers at end</div><div class="mcard-val">${end ? fmtNum(end.followers) : '—'}</div></div>
+      <div class="mcard success"><div class="mcard-label">Followers gained</div><div class="mcard-val">${gain !== null ? changeTag(gain) : '—'}</div><div class="mcard-sub">${start && end && start !== end ? fmtNum(start.followers) + ' → ' + fmtNum(end.followers) : 'need 2+ weekly entries'}</div></div>
+      <div class="mcard info"><div class="mcard-label">Reels posted</div><div class="mcard-val">${reels.length}</div></div>
+      <div class="mcard warning"><div class="mcard-label">Total views</div><div class="mcard-val">${fmtNum(totalViews)}</div><div class="mcard-sub">avg ${fmtNum(avgViews)} per reel</div></div>
+    </div>
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Reels this month (most viewed first)</div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>#</th><th>Reel</th><th>Posted</th><th>Views</th></tr></thead>
+        <tbody>${reels.map((r, i) => `<tr>
+          <td>${i === 0 ? '🏆' : i + 1}</td><td style="font-weight:600;">${r.title || 'Reel'}</td><td>${fmt(r.posted_date)}</td><td>${fmtNum(r.views)}</td>
+        </tr>`).join('') || '<tr><td colspan="4" class="empty-state">No reels posted this month.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+}
+
+function changeAuditClient(name) { auditClient = name; renderClientAudit(); }
+
+function printClientReport() {
+  const w = window.open('', '_blank');
+  w.document.write(`<html><head><title>${auditClient} — Monthly Report</title><link rel="stylesheet" href="${location.origin}/styles.css">
+    <style>body{padding:24px;background:#fff;}</style></head><body>${document.getElementById('ca-report').innerHTML}</body></html>`);
+  w.document.close();
+  setTimeout(() => w.print(), 400);
+}
+
+async function addFollowerEntry() {
+  const week_date = document.getElementById('ca-f-date').value;
+  const followers = document.getElementById('ca-f-count').value;
+  if (!week_date || followers === '') { toast('Enter the date and follower count.'); return; }
+  const saved = await dbInsert('client_followers', { client_name: auditClient, week_date, followers: Number(followers) });
+  if (!saved) return;
+  clientFollowers.push(saved);
+  document.getElementById('ca-f-count').value = '';
+  renderClientAudit();
+}
+
+async function deleteFollowerEntry(id) {
+  if (!confirm('Delete this follower entry?')) return;
+  if (!(await dbDelete('client_followers', id))) return;
+  clientFollowers = clientFollowers.filter(f => f.id !== id);
+  renderClientAudit();
+}
+
+async function addReel() {
+  const title       = document.getElementById('ca-r-title').value.trim();
+  const link        = document.getElementById('ca-r-link').value.trim();
+  const posted_date = document.getElementById('ca-r-date').value;
+  const views       = document.getElementById('ca-r-views').value;
+  if (!title || !posted_date) { toast('Enter the reel name and posted date.'); return; }
+  const saved = await dbInsert('client_reels', {
+    client_name: auditClient, title, link: link || null, posted_date,
+    views: Number(views || 0), views_updated_at: new Date().toISOString(),
+  });
+  if (!saved) return;
+  clientReels.unshift(saved);
+  clientReels.sort((a, b) => (b.posted_date || '').localeCompare(a.posted_date || ''));
+  ['ca-r-title', 'ca-r-link', 'ca-r-views'].forEach(id => document.getElementById(id).value = '');
+  renderClientAudit();
+}
+
+async function updateReelViews(id, value) {
+  const updates = { views: Number(value || 0), views_updated_at: new Date().toISOString() };
+  if (!(await dbUpdate('client_reels', id, updates))) return;
+  clientReels = clientReels.map(r => r.id === id ? { ...r, ...updates } : r);
+  toast('Views updated.');
+  renderClientAudit();
+}
+
+async function deleteReel(id) {
+  if (!confirm('Delete this reel?')) return;
+  if (!(await dbDelete('client_reels', id))) return;
+  clientReels = clientReels.filter(r => r.id !== id);
+  renderClientAudit();
 }
 
 // ---- 9. TEAM ----
