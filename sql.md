@@ -1,3 +1,12 @@
+## Step 17 — Content Team role (run after Step 16)
+
+```sql
+ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
+ALTER TABLE profiles ADD CONSTRAINT profiles_role_check CHECK (role IN ('owner', 'manager', 'editor', 'content'));
+```
+
+---
+
 ## Step 16 — Attendance time (run after Step 15)
 
 ```sql

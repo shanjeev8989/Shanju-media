@@ -265,8 +265,15 @@ async function dbDelete(table, id) {
 
 
 // ---- 4. NAVIGATION ----
+// Content Team: only these pages (no payments, invoices, expenses or team management)
+const CONTENT_PAGES = ['dashboard','my-tasks','daily-update','shoot-cal','post-cal','pipeline','ideas','client-audit'];
+
 function nav(id, el) {
   const role = currentProfile?.role;
+  if (role === 'content' && !CONTENT_PAGES.includes(id)) {
+    toast('Access restricted.');
+    return;
+  }
   // Finance + founder pages: owner only
   if ((id === 'payments' || id === 'invoices' || id === 'client-followup' || id === 'performance' || id === 'founder-panel' || id === 'members') && role !== 'owner') {
     toast('Access restricted — visible to Owner only.');
@@ -436,6 +443,16 @@ async function loadProfile(user) {
   if (profile.role === 'editor') {
     document.querySelectorAll('[data-section="work"]').forEach(el => el.style.display = 'none');
   }
+  // content team: show only the pages in CONTENT_PAGES, hide section headings except Planning
+  if (profile.role === 'content') {
+    document.querySelectorAll('.nav-item').forEach(el => {
+      const m = (el.getAttribute('onclick') || '').match(/nav\('([^']+)'/);
+      el.style.display = m && CONTENT_PAGES.includes(m[1]) ? '' : 'none';
+    });
+    document.querySelectorAll('.nav-section').forEach(el => {
+      el.style.display = el.dataset.section === 'planning' || !el.dataset.section ? '' : 'none';
+    });
+  }
 
   // Set today's date in all date fields
   const todayStr = new Date().toISOString().split('T')[0];
@@ -542,12 +559,24 @@ function renderMembers() {
     <div class="alert-row">
       <div style="flex:1;">
         <div style="font-size:13px;font-weight:600;">${avBadge(u.name)}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px;">Role: <strong>${u.role}</strong></div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px;">Role:
+          ${u.id === currentProfile?.id ? `<strong>${u.role}</strong>` : `<select onchange="changeMemberRole('${u.id}', this.value)" style="font-size:12px;padding:2px 6px;border-radius:6px;border:1px solid var(--border);">
+            ${[['manager','Manager'],['editor','Editor'],['content','Content Team']].map(([v, l]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>`}
+        </div>
       </div>
       ${u.id === currentProfile?.id
         ? '<span class="pill pill-neutral">You</span>'
         : `<button class="btn btn-sm btn-danger" onclick="removeMember('${u.id}')">✕ Remove</button>`}
     </div>`).join('') || '<div class="empty-state">No team members.</div>';
+}
+
+async function changeMemberRole(id, role) {
+  const u = teamProfiles.find(p => p.id === id);
+  if (!u || !(await dbUpdate('profiles', id, { role }))) { renderMembers(); return; }
+  teamProfiles = teamProfiles.map(p => p.id === id ? { ...p, role } : p);
+  toast(`${u.name} is now ${role === 'content' ? 'Content Team' : role}. They need to log out and back in to see the change.`);
+  renderMembers();
 }
 
 async function removeMember(id) {
