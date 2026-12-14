@@ -116,6 +116,7 @@
     <div class="nav-section" data-section="work">Work</div>
     <div class="nav-item" data-section="work" onclick="nav('all-tasks',this)"><span class="nav-icon">📋</span> All Tasks</div>
     <div class="nav-item" data-section="work" onclick="nav('kanban',this)">   <span class="nav-icon">🗂️</span> Kanban Board</div>
+    <div class="nav-item" data-section="work" onclick="nav('uploads',this)">  <span class="nav-icon">📤</span> Uploads</div>
     <div class="nav-item" data-section="work" onclick="nav('team',this)">     <span class="nav-icon">👥</span> Team View</div>
     <div class="nav-item" data-section="work" onclick="nav('team-daily',this)"><span class="nav-icon">📊</span> Team Daily</div>
 
@@ -358,6 +359,26 @@
         <button class="btn btn-primary btn-sm" onclick="populateTeamDropdowns();openModal('modal-task')">+ Task</button>
       </div>
       <div class="kanban" id="kanban-board"></div>
+    </div>
+
+
+    <!-- =====================================================
+         UPLOADS PAGE — exported videos: client approval + publishing
+         ===================================================== -->
+    <div class="page" id="page-uploads">
+      <div class="topbar">
+        <div>
+          <div class="page-title">📤 Uploads</div>
+          <div class="page-sub">Exported videos — client approval &amp; publish date</div>
+        </div>
+        <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="up-show-published" onchange="renderUploads()"> Show published
+        </label>
+      </div>
+      <div class="metric-grid" id="up-metrics"></div>
+      <div class="card" style="padding:0;">
+        <div id="uploads-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+      </div>
     </div>
 
 
@@ -1149,7 +1170,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 
 </body>
 </html>

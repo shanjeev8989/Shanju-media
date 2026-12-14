@@ -1,3 +1,26 @@
+## Step 13 — Uploads: client approval + publishing (run after Step 12)
+
+```sql
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS client_approval       text DEFAULT 'Pending';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS scheduled_upload_date date;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS upload_status         text DEFAULT 'Pending';
+
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS client_approval       text DEFAULT 'Pending';
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS scheduled_upload_date date;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS upload_status         text DEFAULT 'Pending';
+```
+
+**Optional** — mark videos exported before today as already approved and published, so old work doesn't fill up the Uploads page:
+
+```sql
+UPDATE tasks SET client_approval = 'Approved', upload_status = 'Published'
+  WHERE status = 'Exported' AND COALESCE(status_updated_at, created_at) < CURRENT_DATE;
+UPDATE posts SET client_approval = 'Approved', upload_status = 'Published'
+  WHERE caption_status IN ('Exported','Approved') AND COALESCE(status_updated_at, created_at) < CURRENT_DATE;
+```
+
+---
+
 ## Step 12 — Ideas table (run after Step 11)
 
 ```sql

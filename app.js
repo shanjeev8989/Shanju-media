@@ -153,6 +153,7 @@ async function loadAll(silent = false) {
       const silentActivePage = document.querySelector('.page.active')?.id.replace('page-', '');
       if (silentActivePage === 'expenses')  renderExpenses();
       if (silentActivePage === 'pipeline')  renderPipeline();
+      if (silentActivePage === 'uploads')   renderUploads();
       if (silentActivePage === 'ideas')     renderIdeas();
     }
   } catch (e) {
@@ -241,7 +242,7 @@ function nav(id, el) {
     return;
   }
   // Work pages (All Tasks, Kanban, Team, Team Daily): owner and manager only
-  const workPages = ['all-tasks','kanban','team','team-daily'];
+  const workPages = ['all-tasks','kanban','uploads','team','team-daily'];
   if (workPages.includes(id) && role === 'editor') {
     toast('Access restricted.');
     return;
@@ -260,6 +261,7 @@ function renderPage(id) {
   else if (id === 'my-tasks')  renderMyTasks();
   else if (id === 'all-tasks') renderAllTasks();
   else if (id === 'kanban')    renderKanban();
+  else if (id === 'uploads')   renderUploads();
   else if (id === 'team')      renderTeam();
   else if (id === 'shoot-cal') renderShootCal();
   else if (id === 'post-cal')  renderPostCal();
@@ -1077,6 +1079,8 @@ function postAsTask(p) {
     blocker:   '—',
     next_step: p.notes || '',
     done:      false,
+    client_approval: p.client_approval,
+    upload_status:   p.upload_status,
   };
 }
 
@@ -1128,7 +1132,9 @@ async function deleteTask(id) {
 
 // ---- 8. KANBAN ----
 function renderKanban() {
+  // 'Exported' videos show in the Client Approval column until they are Published
   const cols = ['Active', 'Sent for Caption', 'Exported'];
+  const colTitle = { 'Exported': 'Client Approval' };
 
   const allItems = [
     ...tasks,
@@ -1136,18 +1142,135 @@ function renderKanban() {
   ];
 
   document.getElementById('kanban-board').innerHTML = cols.map(col => {
-    const cards = allItems.filter(t => t.status === col);
+    let cards = allItems.filter(t => t.status === col);
+    if (col === 'Exported') cards = cards.filter(t => t.upload_status !== 'Published');
     return `<div class="kanban-col">
-      <div class="kanban-col-title">${col}<span class="kanban-count">${cards.length}</span></div>
+      <div class="kanban-col-title">${colTitle[col] || col}<span class="kanban-count">${cards.length}</span></div>
       ${cards.map(t => `
         <div class="kanban-card">
           <div class="kanban-card-title">${t.name}</div>
           <div class="kanban-card-client">${t.client}</div>
           <div class="kanban-card-meta">${avBadge(t.owner)}${t._isPost ? '' : priPill(t.priority)}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:4px;">${fmt(t.deadline)}</div>
+          ${col === 'Exported' ? `<div style="margin-top:6px;">${approvalPill(t.client_approval)}</div>` : ''}
         </div>`).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Empty</div>'}
     </div>`;
   }).join('');
+}
+
+
+// ---- 8b. UPLOADS (Client Approval + Publishing) ----
+// A video lands here automatically as soon as it is marked "Exported".
+// It stays here until its Upload Status is "Published".
+
+const APPROVAL_STATUSES = ['Pending', 'Approved', 'Changes Required'];
+const UPLOAD_STATUSES   = ['Pending', 'Scheduled', 'Published'];
+
+function approvalPill(s) {
+  s = s || 'Pending';
+  const m = { 'Pending': 'pill-warning', 'Approved': 'pill-success', 'Changes Required': 'pill-danger' };
+  return `<span class="pill ${m[s] || 'pill-neutral'}">${s}</span>`;
+}
+
+// All exported tasks + posts, in one shape
+function getUploadItems() {
+  const fromTasks = tasks.filter(t => t.status === 'Exported').map(t => ({
+    table: 'tasks', id: t.id, client: t.client, name: t.name, owner: t.owner,
+    exported: expDate(t), approval: t.client_approval || 'Pending',
+    schedDate: t.scheduled_upload_date || '', upload: t.upload_status || 'Pending',
+  }));
+  const fromPosts = posts.filter(p => captionToStatus(p.caption_status) === 'Exported').map(p => ({
+    table: 'posts', id: p.id, client: p.client, name: (p.content_type || 'Post') + ' 📅', owner: p.assigned_editor,
+    exported: expDate(p), approval: p.client_approval || 'Pending',
+    schedDate: p.scheduled_upload_date || p.date || '', upload: p.upload_status || 'Pending',
+  }));
+  return [...fromTasks, ...fromPosts];
+}
+
+// Works out the next thing someone must do, so nothing sits without an action
+function uploadNextStep(it) {
+  const todayStr = new Date().toISOString().split('T')[0];
+  const waitDays = it.exported ? Math.floor((Date.now() - new Date(it.exported)) / 86400000) : 0;
+  if (it.upload === 'Published') return { text: 'Done — published', urgent: false };
+  if (it.approval === 'Changes Required') return { text: 'Editor to fix changes & re-upload, then set approval back to Pending', urgent: true };
+  if (it.approval === 'Pending') {
+    return waitDays >= 2
+      ? { text: `Follow up with client — waiting ${waitDays} days`, urgent: true }
+      : { text: 'Waiting for client approval', urgent: false };
+  }
+  // Approved from here
+  if (!it.schedDate) return { text: 'Approved — set a publish date', urgent: true };
+  if (it.schedDate < todayStr) {
+    return { text: it.upload === 'Scheduled' ? 'Date passed — confirm it went live & mark Published' : 'Publish date missed — post now or pick a new date', urgent: true };
+  }
+  if (it.upload === 'Pending') return { text: 'Schedule the post on the platform', urgent: false };
+  return { text: 'Scheduled — will go live on ' + fmt(it.schedDate), urgent: false };
+}
+
+function renderUploads() {
+  const showPublished = document.getElementById('up-show-published')?.checked;
+  const all = getUploadItems();
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  // Summary cards (open items only)
+  const open = all.filter(i => i.upload !== 'Published');
+  const cnt = f => open.filter(f).length;
+  document.getElementById('up-metrics').innerHTML = `
+    <div class="mcard warning"><div class="mcard-label">Awaiting Approval</div><div class="mcard-val">${cnt(i => i.approval === 'Pending')}</div></div>
+    <div class="mcard danger"><div class="mcard-label">Changes Required</div><div class="mcard-val">${cnt(i => i.approval === 'Changes Required')}</div></div>
+    <div class="mcard purple"><div class="mcard-label">Approved — No Date</div><div class="mcard-val">${cnt(i => i.approval === 'Approved' && !i.schedDate)}</div></div>
+    <div class="mcard info"><div class="mcard-label">Scheduled</div><div class="mcard-val">${cnt(i => i.upload === 'Scheduled')}</div></div>
+    <div class="mcard danger"><div class="mcard-label">Overdue to Publish</div><div class="mcard-val">${cnt(i => i.schedDate && i.schedDate < todayStr)}</div></div>`;
+
+  let items = showPublished ? all : open;
+  // Urgent items first, then oldest export first
+  items = items.map(i => ({ ...i, next: uploadNextStep(i) }))
+    .sort((a, b) => (b.next.urgent - a.next.urgent) || (a.exported || '').localeCompare(b.exported || ''));
+
+  const sel = (it, field, opts, val) => `<select onchange="updateUploadField('${it.table}','${it.id}','${field}',this.value)"
+      style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
+      ${opts.map(o => `<option value="${o}" ${o === val ? 'selected' : ''}>${o}</option>`).join('')}
+    </select>`;
+
+  const rows = items.map(it => `
+    <tr style="${it.next.urgent ? 'background:#fef2f2;' : ''}">
+      <td>
+        <div style="font-weight:600;">${it.name}</div>
+        <div style="font-size:11px;color:var(--muted);">${it.client || '—'}${it.owner ? ' · ' + it.owner : ''}</div>
+        <div style="font-size:11px;margin-top:3px;color:${it.next.urgent ? 'var(--danger)' : 'var(--muted)'};font-weight:${it.next.urgent ? '600' : '400'};">➜ ${it.next.text}</div>
+      </td>
+      <td>${fmt(it.exported)}</td>
+      <td>${approvalPill(it.approval)}<div style="margin-top:4px;">${sel(it, 'client_approval', APPROVAL_STATUSES, it.approval)}</div></td>
+      <td><input type="date" value="${it.schedDate}" onchange="updateUploadField('${it.table}','${it.id}','scheduled_upload_date',this.value)"
+            style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);"></td>
+      <td>${sel(it, 'upload_status', UPLOAD_STATUSES, it.upload)}</td>
+    </tr>`).join('') || `<tr><td colspan="5" class="empty-state">No videos waiting in Uploads.</td></tr>`;
+
+  document.getElementById('uploads-body').innerHTML = `
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>Video Name</th><th>Exported &amp; Uploaded</th><th>Client Approval</th><th>Scheduled Upload Date</th><th>Upload Status</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+async function updateUploadField(table, id, field, value) {
+  const updates = { [field]: value || null };
+  // Guard rails so nothing gets marked ahead of its step
+  if (field === 'upload_status' && value === 'Scheduled') {
+    const it = getUploadItems().find(i => i.id === id);
+    if (it && !it.schedDate) { toast('Set a Scheduled Upload Date first.'); renderUploads(); return; }
+  }
+  if (field === 'upload_status' && value !== 'Pending') {
+    const it = getUploadItems().find(i => i.id === id);
+    if (it && it.approval !== 'Approved' && !confirm('Client has not approved this video yet. Continue anyway?')) { renderUploads(); return; }
+  }
+  const ok = await dbUpdate(table, id, updates);
+  if (!ok) { renderUploads(); return; }
+  if (table === 'tasks') tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
+  else posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
+  renderUploads();
 }
 
 
