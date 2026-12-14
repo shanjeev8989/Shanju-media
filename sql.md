@@ -1,3 +1,11 @@
+## Step 16 — Attendance time (run after Step 15)
+
+```sql
+ALTER TABLE daily_updates ADD COLUMN IF NOT EXISTS checked_in_at timestamptz;
+```
+
+---
+
 ## Step 15 — Client Audit: weekly followers + reel views (run after Step 14)
 
 ```sql

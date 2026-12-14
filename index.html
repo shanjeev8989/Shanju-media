@@ -111,7 +111,7 @@
     <div class="nav-section">Overview</div>
     <div class="nav-item active" onclick="nav('dashboard',this)"><span class="nav-icon">🏠</span> Dashboard</div>
     <div class="nav-item"        onclick="nav('my-tasks',this)"><span class="nav-icon">✅</span> My Tasks</div>
-    <div class="nav-item"        onclick="nav('daily-update',this)"><span class="nav-icon">📝</span> Daily Update</div>
+    <div class="nav-item"        onclick="nav('daily-update',this)"><span class="nav-icon">📝</span> Attendance</div>
 
     <div class="nav-section" data-section="work">Work</div>
     <div class="nav-item" data-section="work" onclick="nav('all-tasks',this)"><span class="nav-icon">📋</span> All Tasks</div>
@@ -176,6 +176,12 @@
           <span class="pill pill-warning" id="pending-count"></span>
         </div>
         <div class="card-body" id="pending-approvals-list"></div>
+      </div>
+
+      <!-- Late attendance reminder — founder only, after 10:45 AM -->
+      <div class="card" id="late-attendance-card" style="display:none;border:2px solid var(--danger);margin-bottom:16px;">
+        <div class="card-header"><span class="card-title">⏰ Attendance Reminder</span><span style="font-size:11px;color:var(--muted);">Due by 10:45 AM</span></div>
+        <div class="card-body" id="late-attendance-list"></div>
       </div>
 
       <div class="metric-grid" id="dash-metrics">
@@ -803,7 +809,7 @@
     <div class="page" id="page-daily-update">
       <div class="topbar">
         <div>
-          <div class="page-title">📝 Daily Update</div>
+          <div class="page-title">📝 Attendance</div>
           <div class="page-sub" id="daily-sub">Your 5-minute daily plan</div>
         </div>
       </div>
@@ -1275,7 +1281,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=27"></script>
+<script src="app.js?v=28"></script>
 
 </body>
 </html>

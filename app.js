@@ -598,6 +598,27 @@ function renderDash() {
     approvalCard.style.display = 'none';
   }
 
+  // Late attendance reminder (founder only) — after 10:45 AM
+  const lateCard = document.getElementById('late-attendance-card');
+  if (lateCard) {
+    const now = new Date();
+    const pastCutoff = now.getHours() * 60 + now.getMinutes() > ATTENDANCE_LATE_AFTER;
+    const todayDu = now.toISOString().split('T')[0];
+    const rows = [];
+    if (currentProfile?.role === 'owner') {
+      teamProfiles.filter(p => p.role !== 'owner').forEach(p => {
+        const rec = dailyUpdates.find(d => d.member_name === p.name && d.update_date === todayDu);
+        if (rec?.checked_in_at && isLateCheckIn(rec.checked_in_at)) {
+          rows.push(`<div class="alert-row"><div class="adot adot-red"></div><div style="flex:1;font-size:13px;"><strong>${p.name}</strong> marked attendance late at ${fmtTime(rec.checked_in_at)}</div></div>`);
+        } else if (!rec?.checked_in_at && !rec?.morning_done && pastCutoff) {
+          rows.push(`<div class="alert-row"><div class="adot adot-yellow"></div><div style="flex:1;font-size:13px;"><strong>${p.name}</strong> has not marked attendance yet</div></div>`);
+        }
+      });
+    }
+    lateCard.style.display = rows.length ? 'block' : 'none';
+    document.getElementById('late-attendance-list').innerHTML = rows.join('');
+  }
+
   const role    = currentProfile?.role;
   const isOwner = role === 'owner';
 
@@ -1421,6 +1442,18 @@ function localDateStr(d = new Date()) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function fmtNum(n) { return Number(n || 0).toLocaleString('en-IN'); }
+
+// ---- Attendance helpers ----
+// Attendance = the time someone first submits their morning plan. After 10:45 AM = late.
+const ATTENDANCE_LATE_AFTER = 10 * 60 + 45; // minutes past midnight
+function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }) : '—'; }
+function isLateCheckIn(ts) { if (!ts) return false; const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() > ATTENDANCE_LATE_AFTER; }
+function checkInPill(ts) {
+  if (!ts) return '';
+  return isLateCheckIn(ts)
+    ? `<span class="pill pill-danger">⏰ Late · ${fmtTime(ts)}</span>`
+    : `<span class="pill pill-success">🕘 ${fmtTime(ts)}</span>`;
+}
 function changeTag(n) {
   if (n === null || n === undefined) return '<span style="color:var(--muted);">—</span>';
   const col = n > 0 ? 'var(--success)' : n < 0 ? 'var(--danger)' : 'var(--muted)';
@@ -3241,7 +3274,7 @@ function renderDailyUpdate() {
             <div style="font-size:12px;color:#047857;margin-top:4px;">No tasks needed. Just submit to mark your attendance.</div>
           </div>
           <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary" onclick="saveMorningPlan()">${_duEditMode ? 'Save Changes' : 'Submit Morning Plan'}</button>
+            <button class="btn btn-primary" onclick="saveMorningPlan()">${_duEditMode ? 'Save Changes' : 'Mark Attendance & Submit Plan'}</button>
             ${_duEditMode ? '<button class="btn" onclick="_duEditMode=false;renderDailyUpdate()">Cancel</button>' : '<button class="btn" onclick="saveMorningDraft()">Save for Now</button>'}
           </div>
         </div>
@@ -3330,6 +3363,15 @@ function renderDailyUpdate() {
       </div>
     </div>`;
 
+  // Attendance time banner
+  const myRec = dailyUpdates.find(d => d.member_name === currentUser && d.update_date === new Date().toISOString().split('T')[0]);
+  if (myRec?.checked_in_at) {
+    const late = isLateCheckIn(myRec.checked_in_at);
+    html = `<div class="alert-row" style="background:${late ? '#fee2e2' : '#ecfdf5'};border-radius:8px;margin-bottom:12px;">
+      <div style="font-size:13px;font-weight:600;color:${late ? '#b91c1c' : '#065f46'};">
+        ${late ? '⏰ Attendance marked late' : '✅ Attendance marked'} at ${fmtTime(myRec.checked_in_at)}${late ? ' (after 10:45 AM)' : ''}
+      </div></div>` + html;
+  }
   document.getElementById('daily-update-body').innerHTML = html;
   loadDailyMonthData();
 }
@@ -3498,6 +3540,9 @@ async function saveMorningPlan() {
 
   const todayStr = new Date().toISOString().split('T')[0];
   const row = { member_name: currentUser, update_date: todayStr, before_lunch: before, after_lunch: after, morning_done: true, eod_done: isShoot, is_shoot_day: isShoot };
+  // Attendance time — only set the first time, so editing the plan later doesn't change it
+  const existingRec = dailyUpdates.find(d => d.member_name === currentUser && d.update_date === todayStr);
+  if (!existingRec?.checked_in_at) row.checked_in_at = new Date().toISOString();
 
   setSyncing(); _markLocalWrite();
   const { data, error } = await sb.from('daily_updates').upsert([row], { onConflict: 'member_name,update_date' }).select();
@@ -3630,7 +3675,7 @@ async function renderTeamDaily() {
       </tr>`;
 
     return `<tr onclick="toggleDailyDetail('${safeId}')" style="cursor:pointer;">
-      <td style="font-weight:600;">${name}</td>
+      <td style="font-weight:600;">${name}<div style="margin-top:3px;">${checkInPill(rec.checked_in_at)}</div></td>
       <td><span class="pill pill-success">Filed ✓</span></td>
       <td>${before.length}</td>
       <td>${after.length}</td>
