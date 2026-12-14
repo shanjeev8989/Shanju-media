@@ -285,6 +285,8 @@ function nav(id, el) {
     toast('Access restricted.');
     return;
   }
+  // All Tasks always opens on the Active filter
+  if (id === 'all-tasks') { const st = document.getElementById('at-status'); if (st) st.value = 'Active'; }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + id).classList.add('active');
@@ -1209,7 +1211,11 @@ function renderAllTasks() {
     ...tasks,
     ...posts.filter(p => p.assigned_editor).map(postAsTask),
   ];
-  const f = allItems.filter(t => (!of || t.owner === of) && (!sf || t.status === sf));
+  // "Active" also covers tasks with no status or an old-style status (anything not yet sent for caption or exported)
+  const matchStatus = t => !sf || (sf === 'Active'
+    ? !['Sent for Caption', 'Exported'].includes(t.status) && !t.done
+    : t.status === sf);
+  const f = allItems.filter(t => (!of || t.owner === of) && matchStatus(t));
 
   const STATUS_OPTS = ['Active','Sent for Caption','Exported'];
   const isOwner   = currentProfile?.role === 'owner';
@@ -1340,6 +1346,15 @@ function renderUploads() {
     <div class="mcard danger"><div class="mcard-label">Overdue to Publish</div><div class="mcard-val">${cnt(i => i.schedDate && i.schedDate < todayStr)}</div></div>`;
 
   let items = showPublished ? all : open;
+
+  // Client dropdown — show one client at a time (defaults to the first client with videos)
+  const clientSel = document.getElementById('up-client');
+  const upClients = [...new Set(items.map(i => (i.client || '—').trim()))].sort();
+  if (!upClients.includes(clientSel.value) && clientSel.value !== '__all') clientSel.value = '';
+  const chosen = clientSel.value || upClients[0] || '';
+  clientSel.innerHTML = upClients.map(c => `<option value="${c}" ${c === chosen ? 'selected' : ''}>${c} (${items.filter(i => (i.client || '—').trim() === c).length})</option>`).join('')
+    + `<option value="__all" ${chosen === '__all' ? 'selected' : ''}>All clients</option>`;
+  if (chosen && chosen !== '__all') items = items.filter(i => (i.client || '—').trim() === chosen);
   // Most recent uploads first (urgent ones are still highlighted in red)
   items = items.map(i => ({ ...i, next: uploadNextStep(i) }))
     .sort((a, b) => (b.exported || '').localeCompare(a.exported || ''));

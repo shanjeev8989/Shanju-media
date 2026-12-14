@@ -340,7 +340,7 @@
           </select>
           <select id="at-status" onchange="renderAllTasks()" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);">
             <option value="">All status</option>
-            <option>Active</option>
+            <option selected>Active</option>
             <option>Sent for Caption</option>
             <option>Exported</option>
           </select>
@@ -471,9 +471,13 @@
           <div class="page-title">📤 Uploads</div>
           <div class="page-sub">Exported videos — client approval &amp; publish date</div>
         </div>
-        <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;">
-          <input type="checkbox" id="up-show-published" onchange="renderUploads()"> Show published
-        </label>
+        <div class="btn-row" style="gap:10px;align-items:center;">
+          <select id="up-client" onchange="renderUploads()"
+            style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);"></select>
+          <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="up-show-published" onchange="renderUploads()"> Show published
+          </label>
+        </div>
       </div>
       <div class="metric-grid" id="up-metrics"></div>
       <div class="card" style="padding:0;">
@@ -1283,7 +1287,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=34"></script>
+<script src="app.js?v=36"></script>
 
 </body>
 </html>
