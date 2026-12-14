@@ -31,6 +31,8 @@ let dailyUpdates = [];
 let expenses = [];
 let ideas = [];
 let clients = []; // master client list — managed on the Clients page
+let clientsLoaded = false; // true once the clients table loaded OK
+let archivedTasks = []; // tasks whose client is no longer on the Clients list
 let teamDailyViewDate   = new Date().toISOString().split('T')[0];
 let dailyMonthView      = new Date().toISOString().slice(0, 7); // "YYYY-MM"
 let teamProfiles = []; // all approved profiles — used for editor dropdown
@@ -97,7 +99,7 @@ async function loadAll(silent = false) {
       sb.from('profiles').select('*').eq('status', 'approved'),
     ];
     const [t, s, p, pl, pay, inv, prof] = await Promise.all(queries);
-    if (!t.error)    tasks        = t.data    || [];
+    if (!t.error)  { tasks        = t.data    || []; archivedTasks = []; }
     if (!s.error)    shoots       = s.data    || [];
     if (!p.error)    posts        = p.data    || [];
     if (!pl.error)   pipeline     = pl.data   || [];
@@ -140,8 +142,9 @@ async function loadAll(silent = false) {
     // Clients (master list)
     try {
       const { data: clData, error: clErr } = await sb.from('clients').select('*').order('name');
-      if (!clErr) clients = clData || [];
+      if (!clErr) { clients = clData || []; clientsLoaded = true; }
     } catch (e6) { clients = []; }
+    splitTasksByClient();
     // Only rebuild dropdowns and check pending users on full loads (not silent background refreshes)
     if (!silent) {
       populateEditorDropdown();
@@ -160,6 +163,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'expenses')  renderExpenses();
       if (silentActivePage === 'pipeline')  renderPipeline();
       if (silentActivePage === 'uploads')   renderUploads();
+      if (silentActivePage === 'completed-tasks') renderCompletedTasks();
       if (silentActivePage === 'ideas')     renderIdeas();
     }
   } catch (e) {
@@ -256,7 +260,7 @@ function nav(id, el) {
     return;
   }
   // Work pages (All Tasks, Kanban, Team, Team Daily): owner and manager only
-  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients'];
+  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks'];
   if (workPages.includes(id) && role === 'editor') {
     toast('Access restricted.');
     return;
@@ -277,6 +281,7 @@ function renderPage(id) {
   else if (id === 'kanban')    renderKanban();
   else if (id === 'uploads')   renderUploads();
   else if (id === 'clients')   renderClients();
+  else if (id === 'completed-tasks') renderCompletedTasks();
   else if (id === 'team')      renderTeam();
   else if (id === 'shoot-cal') renderShootCal();
   else if (id === 'post-cal')  renderPostCal();
@@ -1320,6 +1325,45 @@ async function updateUploadField(table, id, field, value) {
 
 
 // ---- 8c. CLIENTS (owner + manager) ----
+
+// Tasks for clients not on the Clients list move out of every task view
+// and into the Completed Tasks page. Re-adding the client brings them back.
+function splitTasksByClient() {
+  const all = [...tasks, ...archivedTasks];
+  if (!clientsLoaded) { tasks = all; archivedTasks = []; return; } // clients table missing — keep everything visible
+  const names = new Set(clients.map(c => c.name.trim().toLowerCase()));
+  const keep = t => names.has((t.client || '').trim().toLowerCase());
+  tasks         = all.filter(keep);
+  archivedTasks = all.filter(t => !keep(t));
+}
+
+function renderCompletedTasks() {
+  const byClient = {};
+  archivedTasks.forEach(t => { const c = (t.client || '—').trim(); (byClient[c] = byClient[c] || []).push(t); });
+  const names = Object.keys(byClient).sort();
+  document.getElementById('completed-body').innerHTML = names.map(c => `
+    <div class="card" style="padding:0;margin-bottom:16px;">
+      <div class="card-header">
+        <span class="card-title">${c}</span>
+        <span class="pill pill-neutral">${byClient[c].length} task${byClient[c].length > 1 ? 's' : ''}</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Task</th><th>Type</th><th>Owner</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody>${byClient[c]
+            .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+            .map(t => `<tr>
+              <td style="font-weight:600;">${t.name}</td>
+              <td>${t.type || '—'}</td>
+              <td>${avBadge(t.owner)}</td>
+              <td>${statusPill(t.status || 'Active')}</td>
+              <td>${fmt(t.created_at)}</td>
+            </tr>`).join('')}</tbody>
+        </table>
+      </div>
+    </div>`).join('') || '<div class="card"><div class="card-body"><div class="empty-state">No completed tasks yet. When you remove a client from the Clients page, their tasks appear here.</div></div></div>';
+}
+
 // The only place clients are added. Task forms pick from this list.
 function renderClients() {
   document.getElementById('clients-body').innerHTML = clients.map(c => `
@@ -1340,15 +1384,17 @@ async function addClient() {
   clients.push(saved);
   clients.sort((a, b) => a.name.localeCompare(b.name));
   input.value = '';
+  splitTasksByClient();
   populateTeamDropdowns();
   renderClients();
 }
 
 async function deleteClient(id) {
   const c = clients.find(x => x.id === id);
-  if (!c || !confirm(`Remove ${c.name} from the client list?\n\nTheir existing tasks are kept.`)) return;
+  if (!c || !confirm(`Remove ${c.name} from the client list?\n\nTheir tasks will move to the Completed Tasks page.`)) return;
   if (!(await dbDelete('clients', id))) return;
   clients = clients.filter(x => x.id !== id);
+  splitTasksByClient();
   populateTeamDropdowns();
   renderClients();
 }

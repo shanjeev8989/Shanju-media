@@ -118,6 +118,7 @@
     <div class="nav-item" data-section="work" onclick="nav('kanban',this)">   <span class="nav-icon">🗂️</span> Kanban Board</div>
     <div class="nav-item" data-section="work" onclick="nav('uploads',this)">  <span class="nav-icon">📤</span> Uploads</div>
     <div class="nav-item" data-section="work" onclick="nav('clients',this)">  <span class="nav-icon">🏢</span> Clients</div>
+    <div class="nav-item" data-section="work" onclick="nav('completed-tasks',this)"><span class="nav-icon">📁</span> Completed Tasks</div>
     <div class="nav-item" data-section="work" onclick="nav('team',this)">     <span class="nav-icon">👥</span> Team View</div>
     <div class="nav-item" data-section="work" onclick="nav('team-daily',this)"><span class="nav-icon">📊</span> Team Daily</div>
 
@@ -363,6 +364,19 @@
       <div class="kanban" id="kanban-board"></div>
     </div>
 
+
+    <!-- =====================================================
+         COMPLETED TASKS PAGE — tasks of clients removed from the Clients list
+         ===================================================== -->
+    <div class="page" id="page-completed-tasks">
+      <div class="topbar">
+        <div>
+          <div class="page-title">📁 Completed Tasks</div>
+          <div class="page-sub">Tasks of clients no longer on the Clients list</div>
+        </div>
+      </div>
+      <div id="completed-body" style="max-width:900px;"></div>
+    </div>
 
     <!-- =====================================================
          CLIENTS PAGE — the only place to add clients (owner + manager)
@@ -1207,7 +1221,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=25"></script>
 
 </body>
 </html>
