@@ -1609,7 +1609,8 @@ function renderPipeline() {
   // Client filter
   const clientFilter = document.getElementById('pl-filter-client');
   if (clientFilter) {
-    const clients = [...new Set(pipeline.map(p => p.client))].sort();
+    // Only clients that have posts in the month being viewed
+    const clients = [...new Set(pipeline.filter(p => (p.planned_date || '').startsWith(pipelineMonth)).map(p => p.client))].sort();
     const cur = clientFilter.value;
     clientFilter.innerHTML = '<option value="">All Clients</option>' +
       clients.map(c => `<option value="${c}" ${c === cur ? 'selected' : ''}>${c}</option>`).join('');
