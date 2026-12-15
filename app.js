@@ -2384,6 +2384,7 @@ async function renderTeam() {
       overdue:  pending.filter(t => t.deadline && daysDiff(t.deadline) < 0).length,
       changes:  pending.filter(changesAsked).length,
       onTime:   dated.length ? Math.round(100 * dated.filter(t => dayOf(expDate(t)) <= t.deadline).length / dated.length) + '%' : '—',
+      separate: days.flatMap(separateTasks).filter(t => t.status === 'completed').length,
       present:  days.length,
       late:     days.filter(r => isLateCheckIn(r.checked_in_at)).length,
     };
@@ -2401,10 +2402,10 @@ async function renderTeam() {
       <div class="mcard warning"><div class="mcard-label">Changes to fix now</div><div class="mcard-val">${total(r => r.changes)}</div></div>
     </div>
     <div class="card"><div class="tbl-wrap"><table>
-      <thead><tr><th>Person</th><th>Finished</th><th>Met Deadline</th><th>Pending Now</th><th>Overdue Now</th><th>Changes Now</th><th>Days Present</th><th>Late Days</th></tr></thead>
+      <thead><tr><th>Person</th><th>Finished</th><th>Separate Tasks</th><th>Met Deadline</th><th>Pending Now</th><th>Overdue Now</th><th>Changes Now</th><th>Days Present</th><th>Late Days</th></tr></thead>
       <tbody>${rows.map(r => `<tr>
         <td style="font-weight:600;">${avBadge(r.name)}<div style="font-size:11px;color:var(--muted);font-weight:400;">${roleName[r.role] || esc(r.role)}</div></td>
-        <td style="font-weight:800;font-size:15px;color:var(--success);">${r.finished.length}</td><td style="font-weight:700;">${r.onTime}</td>
+        <td style="font-weight:800;font-size:15px;color:var(--success);">${r.finished.length}</td><td style="font-weight:700;">${r.separate}</td><td style="font-weight:700;">${r.onTime}</td>
         <td>${r.pending.length}</td>${red(r.overdue)}${red(r.changes)}<td>${r.present}</td>${red(r.late)}</tr>`).join('')}</tbody>
     </table></div></div>
     ${rows.filter(r => r.pending.length || r.finished.length).map(r => `<details class="card fold" style="padding:0 18px;"><summary>${esc(r.name)} — ${r.pending.length} pending, ${r.finished.length} finished</summary>
@@ -3557,6 +3558,12 @@ function plannedReels(rec) {
     (list || []).filter(t => t.task_id).map(t => ({ section, result: planResult(t, section, rec.update_date) })));
 }
 
+// Separate tasks (typed in, not reels) in one day's plan. Counted on their own, never mixed with reels.
+function separateTasks(rec) {
+  if (!rec || !rec.morning_done || rec.is_shoot_day) return [];
+  return [...(rec.before_lunch || []), ...(rec.after_lunch || [])].filter(t => !t.task_id);
+}
+
 // On time = full marks, late = half, not finished = nothing
 function reelPoints(list) {
   return list.reduce((sum, r) => sum + (r.result === 'ontime' ? 1 : r.result === 'late' ? 0.5 : 0), 0);
@@ -3632,8 +3639,10 @@ function workSummary(list) {
   const judged = list.filter(w => ['ontime', 'late', 'missed'].includes(w.result));
   const score  = judged.length ? Math.round(100 * reelPoints(judged) / judged.length) : null;
   const finished = new Set(list.filter(w => ['ontime', 'late', 'extra'].includes(w.result)).map(w => w.id)).size;
-  return { finished, ontime: count('ontime'), late: count('late'), missed: count('missed'), extra: count('extra'), score,
-    pill: score === null ? '<span class="pill pill-neutral">No score yet</span>' : `<span class="pill ${perfCategory(score).pill}">${perfCategory(score).label} · ${score}%</span>` };
+  const tasksAll  = list.filter(w => w.result === 'other');
+  const tasksDone = tasksAll.filter(w => w.status === 'completed').length;
+  return { finished, tasksAll: tasksAll.length, tasksDone, ontime: count('ontime'), late: count('late'), missed: count('missed'), extra: count('extra'), score,
+    pill: score === null ? `<span class="pill pill-neutral">${tasksAll.length ? 'Separate tasks only' : 'No score yet'}</span>` : `<span class="pill ${perfCategory(score).pill}">${perfCategory(score).label} · ${score}%</span>` };
 }
 
 function workLine(w) {
@@ -3643,7 +3652,7 @@ function workLine(w) {
     missed: ['❌', 'Not finished', 'pill-danger'],
     open:   ['⏳', 'Still to do',  'pill-neutral'],
     extra:  ['➕', w.note,         'pill-info'],
-    other:  [planIcon(w.status), 'Other work', 'pill-neutral'],
+    other:  [planIcon(w.status), w.status === 'completed' ? 'Task done' : 'Separate task', w.status === 'completed' ? 'pill-success' : 'pill-neutral'],
   }[w.result];
   const time = w.time && w.result !== 'missed' && w.result !== 'open' ? ' · ' + fmtTime(w.time) : '';
   return `<div class="work-line"><span>${m[0]}</span>
@@ -3687,7 +3696,8 @@ function dayPerfHtml(people, day, recOf) {
       <div class="card-header"><span style="font-size:14px;font-weight:700;">${avBadge(name)}</span>${rec?.is_shoot_day ? '<span class="pill pill-success">🎬 Shoot day</span>' : sum.pill}</div>
       <div class="card-body">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;">
-          <strong>${sum.finished} finished</strong>
+          <strong>${sum.finished} reel${sum.finished === 1 ? '' : 's'} finished</strong>
+          ${sum.tasksAll ? `<span class="pill pill-info">${sum.tasksDone} of ${sum.tasksAll} separate task${sum.tasksAll > 1 ? 's' : ''} done</span>` : ''}
           ${rec?.morning_done ? checkInPill(rec.checked_in_at) : '<span class="pill pill-danger">No morning plan</span>'}
         </div>
         ${group('Before lunch', work.filter(w => w.section === 'before'))}
@@ -3713,7 +3723,7 @@ function monthPerfHtml(people, month, today, recOf) {
     <td style="color:var(--success);font-weight:700;">${p.sum.ontime}</td>
     <td style="color:var(--warning);font-weight:700;">${p.sum.late}</td>
     <td style="color:var(--danger);font-weight:700;">${p.sum.missed}</td>
-    <td>${p.sum.extra}</td><td>${p.plans}</td></tr>`).join('');
+    <td>${p.sum.extra}</td><td style="font-weight:700;">${p.sum.tasksAll ? `${p.sum.tasksDone} / ${p.sum.tasksAll}` : 0}</td><td>${p.plans}</td></tr>`).join('');
 
   // Day-by-day list for each person, newest first
   const details = all.map(p => {
@@ -3728,7 +3738,7 @@ function monthPerfHtml(people, month, today, recOf) {
   }).join('');
 
   return `<div class="card"><div class="tbl-wrap"><table>
-      <thead><tr><th>Editor</th><th>Category</th><th>Reels Finished</th><th>On Time</th><th>Late</th><th>Not Finished</th><th>Not In Plan</th><th>Days With Plan</th></tr></thead>
+      <thead><tr><th>Editor</th><th>Category</th><th>Reels Finished</th><th>On Time</th><th>Late</th><th>Not Finished</th><th>Not In Plan</th><th>Separate Tasks Done</th><th>Days With Plan</th></tr></thead>
       <tbody>${rows}</tbody></table></div></div>${details}`;
 }
 
@@ -3737,20 +3747,24 @@ function monthPerfHtml(people, month, today, recOf) {
 
 // Days with reels picked in the morning plan:
 //   10 pts for the plan + 90 pts shared between the picked reels (on time = full, late = half, not finished = 0)
-// Days without picked reels (older days) keep the earlier rule:
+// Days with only separate tasks: 10 pts for the plan + 90 pts shared between those tasks
+// Days without picked reels keep the earlier rule if it gives more:
 //   each reel = 30pts (15 sent for caption + 15 exported), max 3 reels = 90pts + 10pts daily update
 function calcDayScore(name, dayStr) {
   // Shoot day = automatic 100 points
   if (dailyUpdates.some(d => d.member_name === name && d.update_date === dayStr && d.is_shoot_day)) return 100;
-  const reels = plannedReels(dailyUpdates.find(d => d.member_name === name && d.update_date === dayStr));
+  const rec   = dailyUpdates.find(d => d.member_name === name && d.update_date === dayStr);
+  const reels = plannedReels(rec);
   if (reels.length) return Math.round(10 + 90 * reelPoints(reels) / reels.length);
+  const other = separateTasks(rec);
+  const otherScore = other.length ? Math.round(10 + 90 * other.filter(t => t.status === 'completed').length / other.length) : 0;
   const mLow    = name.trim().toLowerCase();
   const exported = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Exported' && expDate(t).startsWith(dayStr)).length
                  + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(dayStr)).length;
   const caption  = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Sent for Caption' && expDate(t).startsWith(dayStr)).length
                  + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Sent for Caption' && expDate(p).startsWith(dayStr)).length;
   const duDone   = dailyUpdates.some(d => d.member_name === name && d.update_date === dayStr && d.morning_done);
-  return Math.min(100, (caption * 15) + (exported * 15) + (duDone ? 10 : 0));
+  return Math.max(otherScore, Math.min(100, (caption * 15) + (exported * 15) + (duDone ? 10 : 0)));
 }
 
 function getMemberStats(name) {
@@ -3891,8 +3905,8 @@ function renderPerformance() {
               <div><strong style="color:var(--warning);">Half</strong> — finished late</div>
               <div><strong style="color:var(--danger);">Zero</strong> — not finished that day</div>
               <div style="margin-top:4px;padding:8px 10px;background:var(--bg);border-radius:6px;font-size:12px;color:var(--muted);">
-                The 90 pts are shared equally between the picked reels.<br>Editors must pick at least ${MIN_REELS_PER_DAY} a day (or all they have, if fewer).<br>Finished = sent for caption or sent to Shanjeev.<br>
-                Days with no reels picked: 30 pts per reel done, as before.
+                The 90 pts are shared equally between the picked reels.<br>There is no minimum number of reels.<br>Finished = sent for caption or sent to Shanjeev.<br>
+                Days with only separate tasks: the 90 pts are shared between those tasks.<br>Separate tasks don't change the reel category.<br>Days with nothing picked: 30 pts per reel done.
               </div>
             </div>
           </div>
@@ -4049,18 +4063,6 @@ function showPerfDetail(name) {
 
 let _duEditMode = false;
 
-// Fewest reels an editor must pick each morning (change this number to change the rule)
-const MIN_REELS_PER_DAY = 3;
-
-// How many this person must pick: 3 reels, or all they have if fewer than 3.
-// Reels waiting for a caption don't count, and reels already finished today do.
-// Writers only need to pick one script.
-function reelTarget(doneReels) {
-  const free   = myPendingItems().filter(t => t.status !== 'Sent for Caption' || t.caption_done);
-  const videos = free.filter(t => !isScript(t)).length;
-  return videos ? Math.min(MIN_REELS_PER_DAY, videos + doneReels) : free.length && !doneReels ? 1 : 0;
-}
-
 // -- Morning form: "+ Add reel" (brand → reel) and "+ Add separate task", before and after lunch --
 
 // Reels this person can choose: their own pending ones + ones nobody has been given yet
@@ -4076,8 +4078,7 @@ function planDoneIds(rec) {
 function waitingForCaption(t) { return t.status === 'Sent for Caption' && !t.caption_done; }
 
 function planFormHtml(todayRec) {
-  const done   = planDoneIds(todayRec).length;
-  const target = reelTarget(done);
+  const done = planDoneIds(todayRec).length;
   const box = (when, title) => `
     <div class="plan-box">
       <div class="plan-box-title">${title}</div>
@@ -4089,7 +4090,7 @@ function planFormHtml(todayRec) {
     </div>`;
   return `
     <div style="font-size:13px;font-weight:600;color:var(--p800);margin-bottom:8px;">What will you finish today?
-      ${target ? `<span style="color:var(--danger);">Pick at least ${target} reel${target > 1 ? 's' : ''}</span>` : ''}
+      <span style="font-weight:400;color:var(--muted);">Add reels, separate tasks or both — there is no minimum</span>
       ${done ? `<span style="color:var(--success);"> · ✅ ${done} already finished today</span>` : ''}
     </div>
     <div class="plan-boxes">${box('before', '☀️ Before Lunch')}${box('after', '🌤️ After Lunch')}</div>`;
@@ -4513,13 +4514,8 @@ async function saveMorningPlan() {
     const all = [...before, ...after].filter(t => t.task_id);
     const ids = all.filter(t => t.status !== 'completed').map(t => t.task_id);
     if (new Set(ids).size !== ids.length) { toast('You picked the same reel twice.'); return; }
-    // Enough reels picked? (reels still waiting for a caption don't count)
-    const done   = all.length - ids.length;
-    const picked = choosableReels().filter(t => ids.includes(t.id) && !waitingForCaption(t)).length;
-    const target = reelTarget(done);
-    if (picked + done < target) { toast(`Pick at least ${target} reel${target > 1 ? 's' : ''} for today — you have picked ${picked + done}.`); return; }
   }
-  if (!isShoot && !before.length && !after.length) { toast('Add at least one reel or task.'); return; }
+  if (!isShoot && !before.length && !after.length && !confirm('Mark attendance with no reels or tasks? You can add them later with "Edit Plan".')) return;
   if (!(await takeChosenReels([...before, ...after].filter(t => t.status !== 'completed').map(t => t.task_id).filter(Boolean)))) return;
 
   const todayStr = new Date().toISOString().split('T')[0];
