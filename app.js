@@ -434,6 +434,25 @@ function closeSidebar() {
 }
 
 
+// Phone view: tables are shown as blocks, so each value needs its column name beside it.
+// This copies the names from the table's top row. It runs by itself whenever a table changes.
+function labelTables(area) {
+  const tables = area.closest('table') ? [area.closest('table')] : area.querySelectorAll('table');
+  tables.forEach(table => {
+    const names = [...table.querySelectorAll('thead th')].map(th => (th.firstChild?.textContent || '').trim())
+      .map(n => n.length > 18 ? n.replace(/\s*\(.*\)/, '') : n); // shorten "Before Lunch (2:30 PM)"
+    table.querySelectorAll('tbody tr').forEach(tr => [...tr.cells].forEach((td, i) => {
+      if (td.colSpan > 1) return;
+      if (i > 0 && names[i] && !td.querySelector('.btn-row')) td.dataset.label = names[i]; // buttons get the full width
+      const text = td.textContent.trim();
+      td.classList.toggle('blank', names[i] === '#' || (i > 0 && ['', '—'].includes(text) && !td.querySelector('input,select,button,.stage-bar')));
+    }));
+  });
+}
+new MutationObserver(changes => new Set(changes.map(c => c.target)).forEach(t => { if (t.isConnected) labelTables(t); }))
+  .observe(document.body, { childList: true, subtree: true });
+
+
 // ---- HELPER FUNCTIONS ----
 function daysDiff(d) { if (!d) return 9999; const t = new Date(d); t.setHours(0,0,0,0); return Math.round((t - TODAY) / 86400000); }
 function fmt(d)      { if (!d) return '—'; return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
@@ -3988,7 +4007,7 @@ function showPerfDetail(name) {
       <button class="btn btn-sm" onclick="document.getElementById('perf-detail-card').style.display='none'">✕</button>
     </div>
     <div class="card-body">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;flex-wrap:wrap;">
+      <div class="two-col" style="display:grid;grid-template-columns:1fr 1fr;gap:24px;flex-wrap:wrap;">
         <div>
           <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:10px;">Score Breakdown</div>
           <div style="margin-bottom:10px;"><div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Today</div>${scoreBar(s.todayScore)}</div>
