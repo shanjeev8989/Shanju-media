@@ -88,6 +88,17 @@ button.chip       { cursor: pointer; }
 button.chip:hover { background: var(--p100); }
 .fold summary { cursor: pointer; padding: 12px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 
+/* ---- Boards: scripts, pending by person, assign box, add-reels rows ---- */
+.kanban.scripts { grid-template-columns: repeat(4, minmax(170px, 1fr)); }
+.kanban.people  { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.board-title    { font-size: 14px; font-weight: 700; color: var(--p900); margin: 20px 0 10px; }
+.card-actions   { gap: 5px; margin-top: 8px; }
+.card-actions .btn-row { flex-wrap: wrap !important; gap: 5px; }
+.assign-sel     { font-size: 12px; font-family: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--p300); background: var(--p50); color: var(--p800); font-weight: 600; cursor: pointer; max-width: 100%; }
+.reel-row       { display: grid; grid-template-columns: 1fr 140px 130px 32px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.reel-row input, .reel-row select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; font-family: inherit; background: var(--w); color: var(--text); }
+.reel-head      { font-size: 12px; font-weight: 500; color: var(--p800); margin-bottom: 4px; }
+
 /* ---- Pages ---- */
 .page        { display: none; }
 .page.active { display: block; }
@@ -262,6 +273,10 @@ tr:hover td { background: #faf9ff; }
   .topbar  { flex-wrap: wrap; gap: 8px; }
   table    { font-size: 12px; }
   .hamburger { display: flex; }
+
+  .reel-row  { grid-template-columns: 1fr 1fr 32px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .reel-row .rl-title { grid-column: 1 / -1; }
+  .reel-head { display: none; }
 
   /* Workflow lists: each row becomes a block, so the buttons are never cut off */
   #page-reel-pool table, #page-my-tasks table, #page-founder-approval table, #page-uploads table, #page-post-cal table { min-width: 0; }

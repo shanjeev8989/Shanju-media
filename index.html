@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css?v=39">
+  <link rel="stylesheet" href="styles.css?v=40">
 </head>
 <body>
 
@@ -111,7 +111,8 @@
     <!-- Navigation links -->
     <div class="nav-section">Today</div>
       <div class="nav-item active" data-page="dashboard" onclick="nav('dashboard')"><span class="nav-icon">🏠</span> Dashboard</div>
-      <div class="nav-item" data-page="my-tasks" onclick="nav('my-tasks')"><span class="nav-icon">📌</span> My Tasks</div>
+      <div class="nav-item" data-page="my-tasks" onclick="nav('my-tasks')"><span class="nav-icon">📌</span> My Pending Tasks <span class="nav-count" style="display:none;"></span></div>
+      <div class="nav-item" data-page="kanban" onclick="nav('kanban')"><span class="nav-icon">🗂️</span> Kanban Board</div>
       <div class="nav-item" data-page="daily-update" onclick="nav('daily-update')"><span class="nav-icon">📝</span> Attendance</div>
 
     <!-- Steps 1–7, filled in by renderWorkflow() in app.js -->
@@ -121,7 +122,6 @@
     <!-- Click a heading to open or close it -->
     <details class="nav-group">
       <summary class="nav-section">Team &amp; Reports</summary>
-      <div class="nav-item" data-page="kanban" onclick="nav('kanban')"><span class="nav-icon">🗂️</span> Kanban Board</div>
       <div class="nav-item" data-page="team" onclick="nav('team')"><span class="nav-icon">👥</span> Team View</div>
       <div class="nav-item" data-page="team-daily" onclick="nav('team-daily')"><span class="nav-icon">📊</span> Team Daily</div>
       <div class="nav-item" data-page="client-audit" onclick="nav('client-audit')"><span class="nav-icon">📈</span> Client Audit</div>
@@ -292,12 +292,12 @@
     <div class="page" id="page-my-tasks">
       <div class="topbar">
         <div>
-          <div class="page-title" id="my-tasks-title">My Tasks</div>
-          <div class="page-sub">Edit, send for caption, then finish → it goes to Shanjeev</div>
+          <div class="page-title" id="my-tasks-title">My Pending Tasks</div>
+          <div class="page-sub">Finish each one → it goes to Shanjeev for approval</div>
         </div>
         <select id="my-tasks-filter" onchange="renderMyTasks()"
           style="padding:6px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;background:var(--w);">
-          <option value="active">Active</option>
+          <option value="active">Pending</option>
           <option value="high">High Priority</option>
           <option value="done">Done</option>
         </select>
@@ -340,13 +340,13 @@
       <div class="topbar">
         <div>
           <div class="page-title">🎬 Reels to Edit</div>
-          <div class="page-sub">Pick a reel by its title → it moves to your editing list</div>
+          <div class="page-sub">Choose an editor for each reel → it moves to their pending tasks</div>
         </div>
       </div>
       <div class="card" style="padding:0;">
         <div class="tbl-wrap">
           <table>
-            <thead><tr><th>Reel</th><th>Client</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th></th></tr></thead>
+            <thead><tr><th>Reel</th><th>Client</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th>Editor</th></tr></thead>
             <tbody id="reel-pool-body"></tbody>
           </table>
         </div>
@@ -381,10 +381,19 @@
     <div class="page" id="page-all-tasks">
       <div class="topbar">
         <div>
-          <div class="page-title">All Tasks</div>
-          <div class="page-sub">Everything being edited. Finished videos go to Shanjeev → then the client</div>
+          <div class="page-title">✂️ Editing — pending by person</div>
+          <div class="page-sub">What each person still has to finish. Finished videos go to Shanjeev → then the client</div>
         </div>
-        <div class="btn-row">
+      </div>
+      <div class="board-title">🎬 Editors</div>
+      <div class="kanban people" id="pending-editors"></div>
+      <div class="board-title">✍️ Writers</div>
+      <div class="kanban people" id="pending-writers"></div>
+
+      <!-- Full list — owner and managers only -->
+      <details class="fold" id="all-tasks-list" style="margin-top:20px;">
+        <summary>Full list — change status or delete</summary>
+        <div class="btn-row" style="margin-bottom:10px;">
           <select id="at-owner" onchange="renderAllTasks()" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);">
             <option value="">All team</option>
           </select>
@@ -395,9 +404,7 @@
             <option>Sent for Caption</option>
             <option>Exported</option>
           </select>
-          <button class="btn btn-primary btn-sm" onclick="populateTeamDropdowns();openModal('modal-task')">+ Task</button>
         </div>
-      </div>
       <div class="card" style="padding:0">
         <div class="tbl-wrap">
           <table>
@@ -406,6 +413,7 @@
           </table>
         </div>
       </div>
+      </details>
     </div>
 
 
@@ -416,11 +424,16 @@
       <div class="topbar">
         <div>
           <div class="page-title">Kanban Board</div>
-          <div class="page-sub">Visual task flow — this month</div>
+          <div class="page-sub">Every video and script, by stage — this month</div>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="populateTeamDropdowns();openModal('modal-task')">+ Task</button>
+        
       </div>
+      <div class="board-title">🎬 Videos — editors</div>
       <div class="kanban" id="kanban-board"></div>
+      <div class="board-title" style="display:flex;justify-content:space-between;align-items:center;">✍️ Scripts — writers
+        <button class="btn btn-primary btn-sm" id="add-script-btn" onclick="openAddScript()">+ Script</button>
+      </div>
+      <div class="kanban scripts" id="kanban-scripts"></div>
     </div>
 
 
@@ -503,7 +516,7 @@
       </div>
       <div class="card" style="max-width:720px;">
         <div class="card-body">
-          <div style="display:flex;gap:8px;margin-bottom:14px;">
+          <div id="cl-add" style="display:flex;gap:8px;margin-bottom:14px;">
             <input id="cl-name" placeholder="New client name" onkeydown="if(event.key==='Enter')addClient()"
               style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
             <button class="btn btn-primary btn-sm" onclick="addClient()">+ Add Client</button>
@@ -1020,22 +1033,38 @@
 
 <!-- Complete Shoot — add the reels captured -->
 <div class="modal-overlay" id="modal-reels">
-  <div class="modal">
+  <div class="modal" style="max-width:640px;">
     <div class="modal-title" id="modal-reels-title">🎬 Add Reels</div>
     <input type="hidden" id="rl-shoot-id">
-    <div class="fg"><label>Reel titles — one per line</label><textarea id="rl-titles" rows="7" placeholder="Founder story&#10;Product close-up&#10;Customer testimonial"></textarea></div>
-    <div class="form-grid">
-      <div class="fg"><label>Type</label>
-        <select id="rl-type">
-          <option>Reel</option><option>Promo Video</option><option>Talking Head Video</option><option>Ad Video</option>
-          <option>Content Video</option><option>YouTube Video</option><option>Short Video</option>
-        </select>
-      </div>
-      <div class="fg"><label>Editing Deadline</label><input type="date" id="rl-deadline"></div>
+    <div class="fg" style="max-width:220px;"><label>Type</label>
+      <select id="rl-type">
+        <option>Reel</option><option>Promo Video</option><option>Talking Head Video</option><option>Ad Video</option>
+        <option>Content Video</option><option>YouTube Video</option><option>Short Video</option>
+      </select>
     </div>
+    <div class="reel-row reel-head"><span>Reel title</span><span>Deadline</span><span>Editor</span><span></span></div>
+    <div id="rl-rows"></div>
+    <button class="btn btn-sm" onclick="addReelRow()">+ Add another reel</button>
     <div class="modal-footer">
       <button class="btn" onclick="closeModal('modal-reels')">Cancel</button>
       <button class="btn btn-primary" id="rl-save-btn" onclick="saveShootReels()">Save Reels</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Script -->
+<div class="modal-overlay" id="modal-script">
+  <div class="modal">
+    <div class="modal-title">✍️ Add Script</div>
+    <div class="form-grid">
+      <div class="fg"><label>Client</label><select id="sc-client"></select></div>
+      <div class="fg"><label>Script Title</label><input id="sc-title" placeholder="e.g. Founder story script"></div>
+      <div class="fg"><label>Writer</label><select id="sc-writer"></select></div>
+      <div class="fg"><label>Deadline</label><input type="date" id="sc-deadline"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('modal-script')">Cancel</button>
+      <button class="btn btn-primary" id="sc-save-btn" onclick="saveScript()">Save Script</button>
     </div>
   </div>
 </div>
@@ -1370,7 +1399,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=39"></script>
+<script src="app.js?v=40"></script>
 
 </body>
 </html>

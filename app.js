@@ -179,7 +179,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'completed-tasks') renderCompletedTasks();
       if (silentActivePage === 'client-audit')    renderClientAudit();
       if (silentActivePage === 'ideas')     renderIdeas();
-      if (['reel-pool','founder-approval','my-tasks','shoot-cal','post-cal'].includes(silentActivePage)) renderPage(silentActivePage);
+      if (['reel-pool','founder-approval','my-tasks','shoot-cal','post-cal','clients','all-tasks','kanban'].includes(silentActivePage)) renderPage(silentActivePage);
     }
   } catch (e) {
     setSyncError();
@@ -268,10 +268,10 @@ async function dbDelete(table, id) {
 
 // ---- 4. NAVIGATION ----
 // Content Team: only these pages (no payments, invoices, expenses or team management)
-const CONTENT_PAGES = ['dashboard','my-tasks','daily-update','shoot-cal','post-cal','pipeline','ideas','client-audit'];
+const CONTENT_PAGES = ['dashboard','my-tasks','kanban','daily-update','shoot-cal','post-cal','pipeline','ideas','client-audit'];
 
-const OWNER_PAGES   = ['payments','invoices','client-followup','performance','founder-panel','members','founder-approval'];
-const WORK_PAGES    = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks','client-audit']; // owner, manager (+ content where listed above)
+const OWNER_PAGES   = ['payments','invoices','client-followup','performance','founder-panel','members'];
+const WORK_PAGES    = ['team','team-daily','completed-tasks','client-audit']; // owner, manager (+ content where listed above)
 
 // Who can open which page. The menu and the step bar both follow this.
 function canOpen(id) {
@@ -282,6 +282,9 @@ function canOpen(id) {
   return true;
 }
 
+// Editors can look at every workflow step, but only the owner and managers run the client steps
+function isManager() { return ['owner', 'manager'].includes(currentProfile?.role); }
+
 // The workflow, in order. The numbered menu, the bar on top and the dashboard are all built from this list.
 //   count = how many things are waiting at that step, todo = the line shown on the dashboard
 const WORKFLOW_STEPS = [
@@ -289,9 +292,9 @@ const WORKFLOW_STEPS = [
     count: () => clients.filter(c => !clientShoots(c).length && !clientVideos(c).length).length },
   { page: 'shoot-cal',        icon: '📷', label: 'Shoots',            button: 'Open',      todo: n => `${n} shoot${n > 1 ? 's' : ''} to confirm or complete`,
     count: () => shoots.filter(isOpenShoot).length },
-  { page: 'reel-pool',        icon: '🎬', label: 'Reels to Edit',     button: 'Pick',      todo: n => `${n} reel${n > 1 ? 's' : ''} waiting for an editor`,
+  { page: 'reel-pool',        icon: '🎬', label: 'Reels to Edit',     button: 'Assign',      todo: n => `${n} reel${n > 1 ? 's' : ''} waiting for an editor`,
     count: () => reelsToPick().length },
-  { page: 'my-tasks',         icon: '✂️', label: 'Editing',           button: 'Open',      todo: n => `${n} task${n > 1 ? 's' : ''} in editing`,
+  { page: 'all-tasks',        icon: '✂️', label: 'Editing',           button: 'Open',      todo: n => `${n} task${n > 1 ? 's' : ''} in editing`,
     count: () => editingItems().length },
   { page: 'founder-approval', icon: '✅', label: 'Shanjeev Approval', button: 'Review',    todo: n => `${n} video${n > 1 ? 's' : ''} waiting for your approval`,
     count: () => getUploadItems().filter(i => i.stage === 'Shanjeev Approval').length },
@@ -301,13 +304,20 @@ const WORKFLOW_STEPS = [
     count: () => getUploadItems().filter(i => i.stage === 'Posting Schedule').length },
 ];
 
-// Owner and manager see everyone's editing (All Tasks). Everyone else sees their own (My Tasks).
-function stepPage(step) { return step.page === 'my-tasks' && canOpen('all-tasks') ? 'all-tasks' : step.page; }
+// The dashboard only lists steps this person can do something about
+function canAct(page) {
+  if (page === 'founder-approval') return currentProfile?.role === 'owner';
+  if (['clients', 'uploads', 'post-cal', 'all-tasks'].includes(page)) return isManager() || (page === 'post-cal' && canOpen(page) && currentProfile?.role === 'content');
+  return canOpen(page);
+}
+
+// Everything this person still has to finish: reels, scripts and post days
+function myPendingItems() { return pendingItems().filter(t => sameName(t.owner, currentUser)); }
 
 // Draws the numbered menu, the bar on top and the dashboard's "What to do next"
 function renderWorkflow() {
   const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
-  const steps = WORKFLOW_STEPS.map((s, i) => ({ ...s, no: i + 1, page: stepPage(s), n: s.count() }));
+  const steps = WORKFLOW_STEPS.map((s, i) => ({ ...s, no: i + 1, n: s.count() }));
 
   document.getElementById('workflow-menu').innerHTML = steps.filter(s => canOpen(s.page)).map(s => `
     <div class="nav-item ${s.page === activePage ? 'active' : ''}" onclick="nav('${s.page}')">
@@ -327,7 +337,15 @@ function renderWorkflow() {
   const current = bar.querySelector('.current');
   if (current) bar.scrollLeft = current.offsetLeft - bar.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
 
-  const todo = steps.filter(s => s.n && canOpen(s.page));
+  // My Pending Tasks: always there for editors and writers, for others only when something is assigned to them
+  const mine = myPendingItems().length;
+  const myItem = document.querySelector('.nav-item[data-page="my-tasks"]');
+  myItem.style.display = !isManager() || mine ? '' : 'none';
+  myItem.querySelector('.nav-count').textContent   = mine;
+  myItem.querySelector('.nav-count').style.display = mine ? '' : 'none';
+
+  const todo = steps.filter(s => s.n && canAct(s.page));
+  if (mine) todo.unshift({ icon: '📌', page: 'my-tasks', button: 'Start', n: mine, todo: n => `${n} pending task${n > 1 ? 's' : ''} assigned to ${isManager() ? esc(currentUser) : 'you'}` });
   document.getElementById('do-next-body').innerHTML = todo.map(s => `
     <div class="alert-row" style="align-items:center;">
       <span style="font-size:18px;">${s.icon}</span>
@@ -338,9 +356,8 @@ function renderWorkflow() {
 
 // Shows only the menu items this person can open
 function buildMenu() {
-  const inWorkflow = WORKFLOW_STEPS.map(stepPage);
   document.querySelectorAll('.nav-item[data-page]').forEach(el => {
-    el.style.display = canOpen(el.dataset.page) && !inWorkflow.includes(el.dataset.page) ? '' : 'none';
+    el.style.display = canOpen(el.dataset.page) ? '' : 'none';
   });
   document.querySelectorAll('.nav-group').forEach(g => {
     g.style.display = [...g.querySelectorAll('.nav-item')].some(el => el.style.display !== 'none') ? '' : 'none';
@@ -396,6 +413,7 @@ function renderPage(id) {
 
 function switchUser() {
   currentUser = document.getElementById('current-user').value;
+  renderWorkflow();
   renderPage(document.querySelector('.page.active')?.id.replace('page-', ''));
 }
 
@@ -1064,7 +1082,7 @@ function deleteTodo(i) {
 // ---- 6. MY TASKS ----
 function renderMyTasks() {
   const me = currentUser;
-  document.getElementById('my-tasks-title').textContent = `${me}'s Tasks`;
+  document.getElementById('my-tasks-title').textContent = isManager() ? `📌 ${me}'s Pending Tasks` : '📌 My Pending Tasks';
 
   const filter = document.getElementById('my-tasks-filter')?.value || 'active';
 
@@ -1131,7 +1149,7 @@ function renderMyTasks() {
     if (titleEl) titleEl.textContent = 'High Priority Tasks';
     combined = combined.filter(r => r._isHigh);
   } else {
-    if (titleEl) titleEl.textContent = 'Assigned Tasks';
+    if (titleEl) titleEl.textContent = 'Pending';
   }
 
   if (countEl) countEl.textContent = combined.length || '';
@@ -1146,7 +1164,7 @@ function renderMyTasks() {
         <td>${r.note}</td>
         <td><div class="btn-row" style="gap:4px;">${r.actions}</div></td>
       </tr>`).join('')
-    : `<tr><td colspan="7" class="empty-state">${filter === 'high' ? 'No high priority tasks.' : `Nothing to edit right now. <button class="btn btn-sm btn-primary" onclick="nav('reel-pool')">Pick a reel →</button>`}</td></tr>`;
+    : `<tr><td colspan="7" class="empty-state">${filter === 'high' ? 'No high priority tasks.' : `Nothing pending 🎉`}</td></tr>`;
 
   // ---- Daily Done section (always shown, regardless of filter) ----
   const todayStr = new Date().toISOString().split('T')[0];
@@ -1176,7 +1194,7 @@ function renderMyTasks() {
 // Where the edit is right now
 function editStatusPill(t, captionReady) {
   if (changesAsked(t))                return '<span class="pill pill-danger">Changes needed</span>';
-  if (t.status !== 'Sent for Caption') return '<span class="pill pill-info">Editing</span>';
+  if (t.status !== 'Sent for Caption') return `<span class="pill pill-info">${isScript(t) ? 'Writing' : 'Editing'}</span>`;
   return captionReady ? '<span class="pill pill-success">Caption ready</span>' : '<span class="pill pill-warning">Waiting for caption</span>';
 }
 
@@ -1184,6 +1202,7 @@ function editStatusPill(t, captionReady) {
 function nextEditButtons(t, captionReady, fn) {
   const btn = (label, status, main) => `<button class="btn btn-sm ${main ? 'btn-primary' : ''}" onclick="${fn}('${t.id}','${status}')">${label}</button>`;
   const finish = main => btn('Finish → Shanjeev', 'Exported', main);
+  if (isScript(t)) return finish(true); // scripts don't need a caption
   if (t.status === 'Sent for Caption') return finish(captionReady) + btn('↩ Back to editing', 'Active', false);
   if (changesAsked(t)) return finish(true);
   return btn('Send for Caption →', 'Sent for Caption', true) + finish(false);
@@ -1204,9 +1223,7 @@ async function updateTaskStatus(id, status) {
   }
   updateStageBadges();
   const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
-  if (activePage === 'all-tasks') renderAllTasks();
-  else if (activePage === 'team') renderTeam();
-  else renderMyTasks();
+  if (activePage !== 'dashboard') renderPage(activePage);
   renderDash();
 }
 
@@ -1225,9 +1242,7 @@ async function updatePostStatus(id, status) {
   }
   updateStageBadges();
   const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
-  if (activePage === 'all-tasks') renderAllTasks();
-  else if (activePage === 'team') renderTeam();
-  else renderMyTasks();
+  if (activePage !== 'dashboard') renderPage(activePage);
   renderDash();
 }
 
@@ -1284,12 +1299,17 @@ function postAsTask(p) {
     client_approval: p.client_approval,
     upload_status:   p.upload_status,
     founder_approval: p.founder_approval,
+    change_note:      p.change_note,
+    caption_done:     p.caption_status === 'Caption Ready',
     created_at:        p.created_at,
     status_updated_at: p.status_updated_at,
   };
 }
 
 function renderAllTasks() {
+  renderPendingByPerson();
+  // The full list under it is for the owner and managers
+  document.getElementById('all-tasks-list').style.display = isManager() ? '' : 'none';
   const of = document.getElementById('at-owner').value;
   const sf = document.getElementById('at-status').value;
 
@@ -1348,29 +1368,140 @@ function inCurrentMonth(item) {
   return (item.created_at || '').startsWith(m) || (item.deadline || '').startsWith(m);
 }
 
-function renderKanban() {
-  // One column per stage. Cards move by themselves as each step is approved.
-  const cols = ['To Assign', 'Editing', 'Sent for Caption', 'Shanjeev Approval', 'Client Approval', 'Posting Schedule'];
+// Two boards: videos (editors) and scripts (writers).
+// One column per stage. Cards move by themselves as each step is done.
+const VIDEO_COLUMNS  = ['To Assign', 'Editing', 'Sent for Caption', 'Shanjeev Approval', 'Client Approval', 'Posting Schedule'];
+const SCRIPT_COLUMNS = ['To Assign', 'Writing', 'Shanjeev Approval', 'Script Approved'];
 
+function renderKanban() {
+  document.getElementById('add-script-btn').style.display = currentProfile?.role === 'editor' ? 'none' : '';
   // Current month only
   const allItems = [
     ...tasks,
     ...posts.filter(p => p.assigned_editor).map(postAsTask),
   ].filter(inCurrentMonth);
+  drawBoard('kanban-board',  VIDEO_COLUMNS,  allItems.filter(t => !isScript(t)));
+  drawBoard('kanban-scripts', SCRIPT_COLUMNS, allItems.filter(isScript));
+}
 
-  document.getElementById('kanban-board').innerHTML = cols.map(col => {
-    const cards = allItems.filter(t => videoStage(t) === col);
+function drawBoard(boardId, cols, items) {
+  document.getElementById(boardId).innerHTML = cols.map(col => {
+    const cards = items.filter(t => videoStage(t) === col);
     return `<div class="kanban-col">
       <div class="kanban-col-title">${col}<span class="kanban-count">${cards.length}</span></div>
-      ${cards.map(t => `
-        <div class="kanban-card">
-          <div class="kanban-card-title">${t.name}</div>
-          <div class="kanban-card-client">${t.client}</div>
-          <div class="kanban-card-meta">${avBadge(t.owner)}${t._isPost ? '' : priPill(t.priority)}</div>
-          <div style="font-size:10px;color:var(--muted);margin-top:4px;">${fmt(t.deadline)}</div>
-        </div>`).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Empty</div>'}
+      ${cards.map(t => taskCard(t, true)).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Empty</div>'}
     </div>`;
   }).join('');
+}
+
+// One card, used on the Kanban boards and on the Editing page.
+// It shows the buttons for the next step to whoever can do it.
+function taskCard(t, onBoard) {
+  const stage   = videoStage(t);
+  const pending = isInEditing(t);
+  const mine    = pending && sameName(t.owner, currentUser);
+  const status  = pending && (!onBoard || changesAsked(t)) ? editStatusPill(t, t.caption_done) : '';
+  let actions = '';
+  if (!t._isPost && (stage === 'To Assign' || (pending && isManager()))) actions += assignSelect(t);
+  if (mine) actions += nextEditButtons(t, t.caption_done, t._isPost ? 'updatePostStatus' : 'updateTaskStatus');
+  if (stage === 'Shanjeev Approval' && currentProfile?.role === 'owner') actions += approvalButtons({ table: t._isPost ? 'posts' : 'tasks', id: t.id }, 'founderDecision');
+  if (isScript(t) && t.review_link) actions += openLink(t.review_link);
+  return `<div class="kanban-card">
+    <div class="kanban-card-title">${esc(t.name)}</div>
+    <div class="kanban-card-client">${esc(t.client)}</div>
+    <div class="kanban-card-meta">${onBoard && t.owner ? avBadge(t.owner) : ''}${status}<span>${pending || stage === 'To Assign' ? ddPill(t.deadline) : fmt(t.deadline)}</span></div>
+    ${changesAsked(t) && pending ? `<div style="margin-top:5px;">${changeNoteHtml(t)}</div>` : ''}
+    ${actions ? `<div class="btn-row card-actions">${actions}</div>` : ''}
+  </div>`;
+}
+
+// -- Editing page: what each person still has to finish --
+function pendingItems() {
+  return [...tasks, ...posts.filter(p => p.assigned_editor).map(postAsTask)].filter(isInEditing);
+}
+
+function renderPendingByPerson() {
+  const all = pendingItems();
+  const draw = (boardId, names, items) => {
+    // Also show anyone else who has been given something
+    const people = [...names];
+    items.forEach(t => { if (!people.some(n => sameName(n, t.owner))) people.push(t.owner); });
+    document.getElementById(boardId).innerHTML = people.map(name => {
+      const list = items.filter(t => sameName(t.owner, name)).sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+      const late = list.filter(t => daysDiff(t.deadline) < 0).length;
+      return `<div class="kanban-col">
+        <div class="kanban-col-title">${avBadge(name)}<span class="kanban-count">${list.length} pending</span></div>
+        ${late ? `<div style="margin-bottom:8px;"><span class="pill pill-danger">${late} overdue</span></div>` : ''}
+        ${list.map(t => taskCard(t, false)).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Nothing pending 🎉</div>'}
+      </div>`;
+    }).join('') || '<div class="empty-state">Nobody here yet.</div>';
+  };
+  draw('pending-editors', peopleFor('editor'),  all.filter(t => !isScript(t)));
+  draw('pending-writers', peopleFor('content'), all.filter(isScript));
+}
+
+// -- Assigning a reel to an editor, or a script to a writer --
+function peopleFor(role) { return teamProfiles.filter(p => p.role === role).map(p => p.name); }
+
+function assignSelect(t) {
+  let names = peopleFor(isScript(t) ? 'content' : 'editor');
+  if (!names.length) names = teamProfiles.map(p => p.name); // nobody has that role yet — show the whole team
+  if (t.owner && !names.some(n => sameName(n, t.owner))) names = [t.owner, ...names];
+  return `<select class="assign-sel" onchange="assignTask('${t.id}', this.value)">
+    ${t.owner ? '' : '<option value="">Assign to…</option>'}
+    ${names.map(n => `<option value="${esc(n)}" ${sameName(n, t.owner) ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+  </select>`;
+}
+
+async function assignTask(id, name) {
+  const t = tasks.find(x => x.id === id);
+  if (!t || !name) return;
+  if (t.owner) { // already with someone: move it to another person
+    if (await saveVideo('tasks', id, { owner: name })) toast(`Moved to ${name}.`);
+    return;
+  }
+  _markLocalWrite();
+  // Only succeeds if nobody else assigned it a moment earlier
+  const { data, error } = await sb.from('tasks').update({ owner: name }).eq('id', id).is('owner', null).select();
+  if (error) { toast('Update failed: ' + error.message); return; }
+  if (!data.length) { toast('Someone else just assigned this one.'); await loadAll(); return; }
+  tasks = tasks.map(x => x.id === id ? { ...x, owner: name } : x);
+  toast(`Assigned to ${name} — it's in their pending tasks.`);
+  updateStageBadges();
+  renderPage(document.querySelector('.page.active')?.id.replace('page-', ''));
+}
+
+// -- Scripts: add → writer writes → Shanjeev approves --
+function isScript(t) { return t.type === 'Script writing'; }
+
+function openAddScript() {
+  const pick = (id, first, names) => {
+    document.getElementById(id).innerHTML = `<option value="">${first}</option>` + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  };
+  const writers = peopleFor('content');
+  pick('sc-client', '— Select client —', clients.map(c => c.name));
+  pick('sc-writer', 'Assign later', writers.length ? writers : teamProfiles.map(p => p.name));
+  document.getElementById('sc-title').value    = '';
+  document.getElementById('sc-deadline').value = '';
+  openModal('modal-script');
+}
+
+async function saveScript() {
+  const val = id => document.getElementById(id).value.trim();
+  if (!val('sc-client') || !val('sc-title')) { toast('Pick a client and add a title.'); return; }
+  if (!val('sc-deadline')) { toast('Set a deadline.'); return; }
+  const btn = document.getElementById('sc-save-btn');
+  btn.disabled = true;
+  const saved = await dbInsert('tasks', {
+    client: val('sc-client'), name: val('sc-title'), type: 'Script writing', owner: val('sc-writer') || null,
+    deadline: val('sc-deadline'), status: 'Active', priority: 'Medium', blocker: 'None', done: false,
+  });
+  btn.disabled = false;
+  if (!saved) return;
+  tasks.unshift(saved);
+  closeModal('modal-script');
+  updateStageBadges();
+  renderKanban();
 }
 
 
@@ -1389,6 +1520,10 @@ function openLink(url) {
 
 // Which step is this video on? (works for tasks, and for posts after postAsTask)
 function videoStage(t) {
+  if (isScript(t)) {
+    if (t.status !== 'Exported') return t.done ? '' : t.owner ? 'Writing' : 'To Assign';
+    return t.founder_approval !== undefined && t.founder_approval !== 'Approved' ? 'Shanjeev Approval' : 'Script Approved';
+  }
   if (t.status === 'Sent for Caption') return 'Sent for Caption';
   if (t.status !== 'Exported') {
     if (t.status !== 'Active' || t.done) return '';
@@ -1403,7 +1538,7 @@ function videoStage(t) {
 
 function stagePill(t) {
   const s = videoStage(t);
-  const m = { 'Published': 'pill-success', 'Posting Schedule': 'pill-info' };
+  const m = { 'Published': 'pill-success', 'Script Approved': 'pill-success', 'Posting Schedule': 'pill-info' };
   return `<span class="pill ${m[s] || 'pill-warning'}">${s || 'Done'}</span>`;
 }
 
@@ -1416,7 +1551,7 @@ function changeNoteHtml(v) {
 // Extra fields saved when an editor marks a video Exported. Returns null if they press Cancel.
 function sendForApprovalFields(v) {
   if (!v || v.founder_approval === undefined) return {};
-  const link = prompt('Paste the video link for Shanjeev and the client to review (you can leave it blank):', v.review_link || '');
+  const link = prompt(isScript(v) ? 'Paste the script link for Shanjeev to review (you can leave it blank):' : 'Paste the video link for Shanjeev and the client to review (you can leave it blank):', v.review_link || '');
   if (link === null) return null;
   return { founder_approval: 'Pending', client_approval: 'Pending', upload_status: 'Pending', review_link: link.trim() || null };
 }
@@ -1424,7 +1559,7 @@ function sendForApprovalFields(v) {
 // All finished tasks + posts, in one shape
 function getUploadItems() {
   const shape = (v, table, row) => ({
-    table, id: v.id, client: v.client, name: v.name, owner: row.assigned_editor || row.owner,
+    table, id: v.id, client: v.client, name: isScript(v) ? '✍️ Script: ' + v.name : v.name, isScript: isScript(v), owner: row.assigned_editor || row.owner,
     stage: videoStage(v), exported: expDate(row), approvedAt: row.founder_approved_at || expDate(row),
     schedDate: row.scheduled_upload_date || (table === 'posts' ? row.date : '') || '',
     reviewLink: row.review_link || '', link: row.upload_link || '', note: row.change_note || '',
@@ -1441,14 +1576,11 @@ function updateStageBadges() { renderWorkflow(); }
 // -- What is waiting at each step --
 function sameName(a, b) { return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase(); }
 function clientShoots(c)  { return shoots.filter(s => s.type === 'shoot' && sameName(s.client, c.name)); }
-function clientVideos(c)  { return [...tasks, ...posts.map(postAsTask)].filter(t => sameName(t.client, c.name)); }
+function clientVideos(c)  { return [...tasks, ...posts.map(postAsTask)].filter(t => !isScript(t) && sameName(t.client, c.name)); }
 function isOpenShoot(s)   { return s.type === 'shoot' && s.status !== 'Completed'; }
 
-// Tasks + posts an editor is working on. Editors see their own count, owner and manager see everyone's.
-function editingItems() {
-  const all = [...tasks, ...posts.filter(p => p.assigned_editor).map(postAsTask)].filter(isInEditing);
-  return canOpen('all-tasks') ? all : all.filter(t => sameName(t.owner, currentUser));
-}
+// Videos being edited right now (scripts are counted on the Kanban board)
+function editingItems() { return pendingItems().filter(t => !isScript(t)); }
 function isInEditing(t) { return !!t.owner && t.status !== 'Exported' && !t.done; }
 
 // Save changes to a task or post, then refresh the open page
@@ -1487,20 +1619,37 @@ function openAddReels(shootId) {
   if (!s) return;
   document.getElementById('modal-reels-title').textContent = `🎬 ${s.client} — reels from the shoot`;
   document.getElementById('rl-shoot-id').value = shootId;
-  document.getElementById('rl-titles').value   = '';
-  document.getElementById('rl-deadline').value = '';
+  document.getElementById('rl-rows').innerHTML = '';
   openModal('modal-reels');
+  addReelRow();
+}
+
+// One line per reel: title, its own deadline, and who edits it
+function addReelRow() {
+  const row = document.createElement('div');
+  row.className = 'reel-row';
+  row.innerHTML = `
+    <input class="rl-title" placeholder="Reel title" onkeydown="if(event.key==='Enter')addReelRow()">
+    <input class="rl-deadline" type="date" title="Deadline for this reel">
+    <select class="rl-editor"><option value="">Assign later</option>${peopleFor('editor').map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select>
+    <button class="btn btn-sm btn-danger" title="Remove" onclick="this.parentElement.remove()">✕</button>`;
+  document.getElementById('rl-rows').appendChild(row);
+  row.querySelector('.rl-title').focus();
 }
 
 // Marks the shoot completed and puts every reel on the "Reels to Edit" page
 async function saveShootReels() {
-  const s        = shoots.find(x => x.id === document.getElementById('rl-shoot-id').value);
-  const titles   = document.getElementById('rl-titles').value.split('\n').map(t => t.trim()).filter(Boolean);
-  const type     = document.getElementById('rl-type').value;
-  const deadline = document.getElementById('rl-deadline').value;
+  const s = shoots.find(x => x.id === document.getElementById('rl-shoot-id').value);
+  const type = document.getElementById('rl-type').value;
+  const reels = [...document.querySelectorAll('#rl-rows .reel-row')].map(r => ({
+    name:     r.querySelector('.rl-title').value.trim(),
+    deadline: r.querySelector('.rl-deadline').value,
+    owner:    r.querySelector('.rl-editor').value || null,
+  })).filter(r => r.name);
   if (!s) return;
-  if (!titles.length) { toast('Add at least one reel title.'); return; }
-  if (!deadline)      { toast('Set an editing deadline.'); return; }
+  if (!reels.length) { toast('Add at least one reel title.'); return; }
+  const noDate = reels.find(r => !r.deadline);
+  if (noDate) { toast(`Set a deadline for "${noDate.name}".`); return; }
   const client = clients.find(c => c.name.trim().toLowerCase() === (s.client || '').trim().toLowerCase());
   if (!client) { toast('Add this client on the Clients page first.'); return; }
 
@@ -1512,14 +1661,14 @@ async function saveShootReels() {
       shoots = shoots.map(x => x.id === s.id ? { ...x, status: 'Completed' } : x);
     }
     _markLocalWrite();
-    const { data, error } = await sb.from('tasks').insert(titles.map(name => ({
-      client: client.name, name, type, deadline, shoot_id: s.id,
-      owner: null, status: 'Active', priority: 'Medium', blocker: 'None', done: false,
+    const { data, error } = await sb.from('tasks').insert(reels.map(r => ({
+      client: client.name, name: r.name, deadline: r.deadline, owner: r.owner, type, shoot_id: s.id,
+      status: 'Active', priority: 'Medium', blocker: 'None', done: false,
     }))).select();
     if (error) { setSyncError(); toast('Save failed: ' + error.message); return; }
     tasks.unshift(...data);
     closeModal('modal-reels');
-    toast(`${data.length} reel${data.length > 1 ? 's' : ''} ready for editors to pick.`);
+    toast(`${data.length} reel${data.length > 1 ? 's' : ''} added.`);
   } finally {
     btn.disabled = false;
     updateStageBadges();
@@ -1527,7 +1676,7 @@ async function saveShootReels() {
   }
 }
 
-// -- Reels to Edit: editors assign a reel to themselves --
+// -- Reels to Edit: reels that don't have an editor yet --
 function reelsToPick() {
   return tasks.filter(t => t.owner === null && VIDEO_TYPES.includes(t.type) && videoStage(t) === 'To Assign');
 }
@@ -1540,24 +1689,11 @@ function renderReelPool() {
       <td>${esc(t.type)}</td>
       <td>${fmt(shoots.find(s => s.id === t.shoot_id)?.date)}</td>
       <td>${ddPill(t.deadline)}</td>
-      <td><button class="btn btn-sm btn-primary" onclick="pickReel('${t.id}')">Assign to me</button></td>
+      <td>${assignSelect(t)}</td>
     </tr>`).join('') || '<tr><td colspan="6" class="empty-state">No reels waiting. They appear here when a shoot is completed.</td></tr>';
 }
 
-async function pickReel(id) {
-  const me = currentUser;
-  _markLocalWrite();
-  // Only succeeds if nobody else picked it a moment earlier
-  const { data, error } = await sb.from('tasks').update({ owner: me }).eq('id', id).is('owner', null).select();
-  if (error) { toast('Update failed: ' + error.message); return; }
-  if (!data.length) { toast('Someone else just picked this reel.'); await loadAll(); return; }
-  tasks = tasks.map(t => t.id === id ? { ...t, owner: me } : t);
-  toast(`Assigned to ${me} — see My Tasks.`);
-  updateStageBadges();
-  renderReelPool();
-}
-
-// Picked the wrong reel? Put it back for someone else.
+// Given to the wrong person? Put it back on the Reels to Edit page.
 function putBackButton(t) {
   return t.shoot_id && videoStage(t) === 'Editing' && !changesAsked(t)
     ? `<button class="btn btn-sm" onclick="saveVideo('tasks','${t.id}',{ owner: null })">↩ Put back</button>` : '';
@@ -1565,6 +1701,8 @@ function putBackButton(t) {
 
 // -- Approvals: Shanjeev first, then the client --
 function approvalButtons(i, fn) {
+  const allowed = fn === 'founderDecision' ? currentProfile?.role === 'owner' : isManager();
+  if (!allowed) return `<span class="pill pill-warning">Waiting for ${fn === 'founderDecision' ? 'Shanjeev' : 'the client'}</span>`;
   return `<div class="btn-row" style="flex-wrap:nowrap;">
     <button class="btn btn-sm btn-primary" onclick="${fn}('${i.table}','${i.id}',true)">✓ Approve</button>
     <button class="btn btn-sm btn-danger"  onclick="${fn}('${i.table}','${i.id}',false)">✏️ Request Changes</button>
@@ -1584,14 +1722,15 @@ function renderFounderApproval() {
       <td>${fmt(i.exported)}</td>
       <td>${openLink(i.reviewLink)}</td>
       <td>${approvalButtons(i, 'founderDecision')}</td>
-    </tr>`).join('') || '<tr><td colspan="5" class="empty-state">Nothing waiting for your approval 🎉</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="5" class="empty-state">Nothing waiting for approval 🎉</td></tr>';
 }
 
 async function founderDecision(table, id, approved) {
   if (currentProfile?.role !== 'owner') { toast('Only Shanjeev can approve here.'); return; }
   if (!approved) { await sendBackToEditor(table, id, 'Shanjeev'); return; }
+  const script = getUploadItems().find(i => i.id === id)?.isScript;
   const ok = await saveVideo(table, id, { founder_approval: 'Approved', founder_approved_at: new Date().toISOString(), client_approval: 'Pending' });
-  if (ok) toast('Approved — moved to the Client Panel.');
+  if (ok) toast(script ? 'Script approved.' : 'Approved — moved to the Client Panel.');
 }
 
 async function clientDecision(table, id, approved) {
@@ -1602,7 +1741,7 @@ async function clientDecision(table, id, approved) {
 
 // Back to editing. Once fixed and exported again, it goes through Shanjeev and the client again.
 async function sendBackToEditor(table, id, who) {
-  const note = prompt('What should the editor change?');
+  const note = prompt('What needs to change?');
   if (note === null) return;
   if (!note.trim()) { toast('Write what needs to change.'); return; }
   const ok = await saveVideo(table, id, {
@@ -1612,7 +1751,7 @@ async function sendBackToEditor(table, id, who) {
     client_approval:   who === 'Client'   ? 'Changes Required' : 'Pending',
     change_note:       `${who}: ${note.trim()}`,
   });
-  if (ok) toast('Sent back to the editor.');
+  if (ok) toast('Sent back with your note.');
 }
 
 // -- Client Panel --
@@ -1784,6 +1923,7 @@ function renderCompletedTasks() {
 
 // The only place clients are added. Task forms pick from this list.
 function renderClients() {
+  document.getElementById('cl-add').style.display = isManager() ? 'flex' : 'none';
   document.getElementById('clients-body').innerHTML = clients.map(c => {
     const videos     = clientVideos(c);
     const openShoots = clientShoots(c).filter(isOpenShoot).length;
@@ -1791,8 +1931,9 @@ function renderClients() {
     const chip = (n, label, page) => !n ? '' : canOpen(page)
       ? `<button class="chip" onclick="nav('${page}')">${label} <b>${n}</b></button>` : `<span class="chip">${label} <b>${n}</b></span>`;
     const at = stage => videos.filter(t => videoStage(t) === stage).length;
-    const chips = chip(openShoots, '📷 Shoot', 'shoot-cal')
-      + chip(at('To Assign'), '🎬 To pick', 'reel-pool')
+    const scripts = tasks.filter(t => isScript(t) && sameName(t.client, c.name) && !['', 'Script Approved'].includes(videoStage(t))).length;
+    const chips = chip(scripts, '✍️ Script', 'kanban') + chip(openShoots, '📷 Shoot', 'shoot-cal')
+      + chip(at('To Assign'), '🎬 To assign', 'reel-pool')
       + chip(videos.filter(isInEditing).length, '✂️ Editing', 'all-tasks')
       + chip(at('Shanjeev Approval'), '✅ Shanjeev', 'founder-approval')
       + chip(at('Client Approval'), '🤝 Client', 'uploads')
@@ -1804,9 +1945,9 @@ function renderClients() {
         <div class="btn-row" style="gap:6px;margin-top:6px;">${chips || '<span style="font-size:12px;color:var(--muted);">Nothing in progress — schedule the next shoot</span>'}</div>
         ${published ? `<div style="font-size:11px;color:var(--muted);margin-top:5px;">${published} published</div>` : ''}
       </div>
-      <button class="btn btn-sm ${chips ? '' : 'btn-primary'}" onclick="openAddShoot('${c.id}')">📷 Schedule Shoot</button>
+      ${isManager() ? `<button class="btn btn-sm ${chips ? '' : 'btn-primary'}" onclick="openAddShoot('${c.id}')">📷 Schedule Shoot</button>
       <button class="btn btn-sm" onclick="openClientAudit('${c.id}')">📊 Audit</button>
-      <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>
+      <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>` : ''}
     </div>`;
   }).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
 }
