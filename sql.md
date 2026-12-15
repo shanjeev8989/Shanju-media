@@ -1,3 +1,41 @@
+## Step 21 — Client-to-posting workflow (run after Step 20)
+
+Safe to run more than once. Videos already exported are marked as approved by Shanjeev, and past shoots are marked as completed, so old work doesn't go back a step.
+
+```sql
+-- Shoots: Planned → Confirmed → Completed
+ALTER TABLE shoots ADD COLUMN IF NOT EXISTS status text;
+UPDATE shoots SET status = CASE WHEN date < CURRENT_DATE THEN 'Completed' ELSE 'Planned' END WHERE status IS NULL;
+ALTER TABLE shoots ALTER COLUMN status SET DEFAULT 'Planned';
+
+-- Which shoot a reel came from
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS shoot_id uuid;
+
+-- Shanjeev's approval, the link to review, and the changes asked for
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS founder_approval    text;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS founder_approved_at timestamptz;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_link         text;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS change_note         text;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS founder_approval    text;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS founder_approved_at timestamptz;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS review_link         text;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS change_note         text;
+
+UPDATE tasks SET founder_approval = CASE WHEN status = 'Exported' THEN 'Approved' ELSE 'Pending' END
+  WHERE founder_approval IS NULL;
+UPDATE posts SET founder_approval = CASE WHEN caption_status IN ('Exported','Approved') THEN 'Approved' ELSE 'Pending' END
+  WHERE founder_approval IS NULL;
+ALTER TABLE tasks ALTER COLUMN founder_approval SET DEFAULT 'Pending';
+ALTER TABLE posts ALTER COLUMN founder_approval SET DEFAULT 'Pending';
+
+-- Post Pipeline buttons (skipped if you already have these columns)
+ALTER TABLE pipeline ADD COLUMN IF NOT EXISTS is_exported     boolean DEFAULT false;
+ALTER TABLE pipeline ADD COLUMN IF NOT EXISTS client_approved boolean DEFAULT false;
+ALTER TABLE pipeline ADD COLUMN IF NOT EXISTS is_posted       boolean DEFAULT false;
+```
+
+---
+
 ## Step 20 — Upload link + reel engagement (run after Step 19)
 
 ```sql

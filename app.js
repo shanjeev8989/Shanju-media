@@ -165,6 +165,7 @@ async function loadAll(silent = false) {
     }
 
     setSynced();
+    updateStageBadges();
     if (!silent) {
       renderPage(document.querySelector('.page.active')?.id.replace('page-', ''));
       updatePayNotif();
@@ -178,6 +179,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'completed-tasks') renderCompletedTasks();
       if (silentActivePage === 'client-audit')    renderClientAudit();
       if (silentActivePage === 'ideas')     renderIdeas();
+      if (['reel-pool','founder-approval','my-tasks','shoot-cal','post-cal'].includes(silentActivePage)) renderPage(silentActivePage);
     }
   } catch (e) {
     setSyncError();
@@ -268,31 +270,100 @@ async function dbDelete(table, id) {
 // Content Team: only these pages (no payments, invoices, expenses or team management)
 const CONTENT_PAGES = ['dashboard','my-tasks','daily-update','shoot-cal','post-cal','pipeline','ideas','client-audit'];
 
-function nav(id, el) {
+const OWNER_PAGES   = ['payments','invoices','client-followup','performance','founder-panel','members','founder-approval'];
+const WORK_PAGES    = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks','client-audit']; // owner, manager (+ content where listed above)
+
+// Who can open which page. The menu and the step bar both follow this.
+function canOpen(id) {
   const role = currentProfile?.role;
-  if (role === 'content' && !CONTENT_PAGES.includes(id)) {
-    toast('Access restricted.');
-    return;
-  }
-  // Finance + founder pages: owner only
-  if ((id === 'payments' || id === 'invoices' || id === 'client-followup' || id === 'performance' || id === 'founder-panel' || id === 'members') && role !== 'owner') {
-    toast('Access restricted — visible to Owner only.');
-    return;
-  }
-  // Work pages (All Tasks, Kanban, Team, Team Daily): owner and manager only
-  const workPages = ['all-tasks','kanban','uploads','team','team-daily','clients','completed-tasks','client-audit'];
-  if (workPages.includes(id) && role === 'editor') {
-    toast('Access restricted.');
-    return;
-  }
-  // All Tasks always opens on the Active filter
-  if (id === 'all-tasks') { const st = document.getElementById('at-status'); if (st) st.value = 'Active'; }
+  if (role === 'content') return CONTENT_PAGES.includes(id);
+  if (OWNER_PAGES.includes(id) || id === 'ideas') return role === 'owner';
+  if (WORK_PAGES.includes(id)) return role !== 'editor';
+  return true;
+}
+
+// The workflow, in order. The numbered menu, the bar on top and the dashboard are all built from this list.
+//   count = how many things are waiting at that step, todo = the line shown on the dashboard
+const WORKFLOW_STEPS = [
+  { page: 'clients',          icon: '🏢', label: 'Clients',           button: 'Schedule',  todo: n => `${n} client${n > 1 ? 's need' : ' needs'} a shoot`,
+    count: () => clients.filter(c => !clientShoots(c).length && !clientVideos(c).length).length },
+  { page: 'shoot-cal',        icon: '📷', label: 'Shoots',            button: 'Open',      todo: n => `${n} shoot${n > 1 ? 's' : ''} to confirm or complete`,
+    count: () => shoots.filter(isOpenShoot).length },
+  { page: 'reel-pool',        icon: '🎬', label: 'Reels to Edit',     button: 'Pick',      todo: n => `${n} reel${n > 1 ? 's' : ''} waiting for an editor`,
+    count: () => reelsToPick().length },
+  { page: 'my-tasks',         icon: '✂️', label: 'Editing',           button: 'Open',      todo: n => `${n} task${n > 1 ? 's' : ''} in editing`,
+    count: () => editingItems().length },
+  { page: 'founder-approval', icon: '✅', label: 'Shanjeev Approval', button: 'Review',    todo: n => `${n} video${n > 1 ? 's' : ''} waiting for your approval`,
+    count: () => getUploadItems().filter(i => i.stage === 'Shanjeev Approval').length },
+  { page: 'uploads',          icon: '🤝', label: 'Client Panel',      button: 'Open',      todo: n => `${n} video${n > 1 ? 's' : ''} waiting for the client's answer`,
+    count: () => getUploadItems().filter(i => i.stage === 'Client Approval').length },
+  { page: 'post-cal',         icon: '📅', label: 'Post Calendar',     button: 'Open',      todo: n => `${n} approved video${n > 1 ? 's' : ''} to schedule or publish`,
+    count: () => getUploadItems().filter(i => i.stage === 'Posting Schedule').length },
+];
+
+// Owner and manager see everyone's editing (All Tasks). Everyone else sees their own (My Tasks).
+function stepPage(step) { return step.page === 'my-tasks' && canOpen('all-tasks') ? 'all-tasks' : step.page; }
+
+// Draws the numbered menu, the bar on top and the dashboard's "What to do next"
+function renderWorkflow() {
+  const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
+  const steps = WORKFLOW_STEPS.map((s, i) => ({ ...s, no: i + 1, page: stepPage(s), n: s.count() }));
+
+  document.getElementById('workflow-menu').innerHTML = steps.filter(s => canOpen(s.page)).map(s => `
+    <div class="nav-item ${s.page === activePage ? 'active' : ''}" onclick="nav('${s.page}')">
+      <span class="step-no">${s.no}</span> ${s.label}
+      ${s.n ? `<span class="nav-count">${s.n}</span>` : ''}
+    </div>`).join('');
+
+  const bar = document.getElementById('step-bar');
+  bar.style.display = activePage === 'dashboard' || steps.some(s => s.page === activePage) ? 'flex' : 'none';
+  bar.innerHTML = steps.map(s => `
+    <button class="step ${s.page === activePage ? 'current' : ''}" ${canOpen(s.page) ? `onclick="nav('${s.page}')"` : 'disabled'}>
+      <span class="step-icon">${s.icon}${s.n ? `<span class="step-count">${s.n}</span>` : ''}</span>
+      <span class="step-label">${s.no}. ${s.label}</span>
+    </button>`).join('<span class="step-arrow">›</span>');
+
+  // On a phone the bar scrolls sideways — keep the current step in view
+  const current = bar.querySelector('.current');
+  if (current) bar.scrollLeft = current.offsetLeft - bar.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
+
+  const todo = steps.filter(s => s.n && canOpen(s.page));
+  document.getElementById('do-next-body').innerHTML = todo.map(s => `
+    <div class="alert-row" style="align-items:center;">
+      <span style="font-size:18px;">${s.icon}</span>
+      <div style="flex:1;font-size:13px;font-weight:600;">${s.todo(s.n)}</div>
+      <button class="btn btn-sm btn-primary" onclick="nav('${s.page}')">${s.button} →</button>
+    </div>`).join('') || '<div class="empty-state">All clear — nothing is waiting 🎉</div>';
+}
+
+// Shows only the menu items this person can open
+function buildMenu() {
+  const inWorkflow = WORKFLOW_STEPS.map(stepPage);
+  document.querySelectorAll('.nav-item[data-page]').forEach(el => {
+    el.style.display = canOpen(el.dataset.page) && !inWorkflow.includes(el.dataset.page) ? '' : 'none';
+  });
+  document.querySelectorAll('.nav-group').forEach(g => {
+    g.style.display = [...g.querySelectorAll('.nav-item')].some(el => el.style.display !== 'none') ? '' : 'none';
+  });
+  renderWorkflow();
+}
+
+function nav(id) {
+  if (!canOpen(id)) { toast('Access restricted.'); return; }
+  // All Tasks always opens on everything still being edited
+  if (id === 'all-tasks') document.getElementById('at-status').value = 'In Editing';
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + id).classList.add('active');
-  if (el) el.classList.add('active');
+  const item = document.querySelector(`.nav-item[data-page="${id}"]`);
+  if (item) {
+    item.classList.add('active');
+    if (item.closest('details')) item.closest('details').open = true;
+  }
   closeSidebar();
+  renderWorkflow();
   renderPage(id);
+  window.scrollTo(0, 0);
 }
 
 function renderPage(id) {
@@ -302,6 +373,8 @@ function renderPage(id) {
   else if (id === 'all-tasks') renderAllTasks();
   else if (id === 'kanban')    renderKanban();
   else if (id === 'uploads')   renderUploads();
+  else if (id === 'reel-pool')        renderReelPool();
+  else if (id === 'founder-approval') renderFounderApproval();
   else if (id === 'clients')   renderClients();
   else if (id === 'completed-tasks') renderCompletedTasks();
   else if (id === 'client-audit')    renderClientAudit();
@@ -435,26 +508,8 @@ async function loadProfile(user) {
     document.getElementById('current-user').value = profile.name;
   }
 
-  // Hide nav sections based on role
-  // manager + editor: no finance, no founder section
-  if (profile.role !== 'owner') {
-    document.querySelectorAll('[data-section="finance"]').forEach(el => el.style.display = 'none');
-    document.querySelectorAll('[data-section="founder"]').forEach(el => el.style.display = 'none');
-  }
-  // editor only: no work section (All Tasks, Kanban, Team)
-  if (profile.role === 'editor') {
-    document.querySelectorAll('[data-section="work"]').forEach(el => el.style.display = 'none');
-  }
-  // content team: show only the pages in CONTENT_PAGES, hide section headings except Planning
-  if (profile.role === 'content') {
-    document.querySelectorAll('.nav-item').forEach(el => {
-      const m = (el.getAttribute('onclick') || '').match(/nav\('([^']+)'/);
-      el.style.display = m && CONTENT_PAGES.includes(m[1]) ? '' : 'none';
-    });
-    document.querySelectorAll('.nav-section').forEach(el => {
-      el.style.display = el.dataset.section === 'planning' || !el.dataset.section ? '' : 'none';
-    });
-  }
+  // Show only the pages this role can open
+  buildMenu();
 
   // Set today's date in all date fields
   const todayStr = new Date().toISOString().split('T')[0];
@@ -785,7 +840,7 @@ function renderDash() {
       _days:    daysDiff(t.deadline),
       client:   t.client,
       name:     t.name,
-      meta:     `${t.owner} · ${t.status}`,
+      meta:     `${t.owner || 'Not picked by an editor yet'} · ${t.status}`,
       next:     t.next_step || '',
     })),
     ...dashPostSrc
@@ -929,7 +984,7 @@ function renderDash() {
     // ---- Caption Ready (editor) ----
     captionQueueCard.style.display = 'none';
     const meLow = currentUser.trim().toLowerCase();
-    const readyTasks = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === meLow && t.caption_done && t.status !== 'Exported');
+    const readyTasks = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === meLow && t.caption_done && t.status !== 'Exported' && !changesAsked(t));
     const readyPosts = posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === meLow && p.caption_status === 'Caption Ready');
     const totalReady = readyTasks.length + readyPosts.length;
     if (totalReady) {
@@ -1031,7 +1086,7 @@ function renderMyTasks() {
           <td>${t.name}</td>
           <td><span style="font-size:11px;color:var(--muted);">${t.type || '—'}</span></td>
           <td>${fmt(t.deadline)}</td>
-          <td><span class="pill pill-success">Exported</span></td>
+          <td>${stagePill(t)}</td>
           <td><span style="font-size:11px;color:var(--muted);">${t.next_step || ''}</span></td>
           <td></td>
         </tr>`).join('')
@@ -1040,8 +1095,6 @@ function renderMyTasks() {
   }
 
   // ---- Build active + post rows ----
-  const TASK_STATUSES = ['Active', 'Sent for Caption', 'Exported'];
-
   const activeTasks = myTasks.filter(t => t.status !== 'Exported' && !t.done);
   const taskRows = activeTasks.map(t => ({
     _isHigh: t.priority === 'High',
@@ -1050,31 +1103,25 @@ function renderMyTasks() {
     name:    t.name,
     type:    t.type || '—',
     date:    ddPill(t.deadline),
-    status:  `<select onchange="updateTaskStatus('${t.id}',this.value)"
-        style="font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--w);cursor:pointer;font-weight:500;">
-        ${TASK_STATUSES.map(s => `<option value="${s}" ${s === (t.status || 'Active') ? 'selected' : ''}>${s}</option>`).join('')}
-      </select>`,
-    note:    t.blocker && t.blocker !== 'None'
+    status:  editStatusPill(t, t.caption_done),
+    note:    changesAsked(t) ? changeNoteHtml(t) : t.blocker && t.blocker !== 'None'
                ? `<span style="color:var(--warning);font-size:11px;">⚠ ${t.blocker}</span>`
                : `<span style="font-size:11px;color:var(--muted);">${t.next_step || ''}</span>`,
     actions: currentProfile?.role === 'owner'
-      ? `<button class="btn btn-sm btn-danger" onclick="deleteTask('${t.id}')">✕</button>`
-      : '',
+      ? `${nextEditButtons(t, t.caption_done, 'updateTaskStatus')}${putBackButton(t)}<button class="btn btn-sm btn-danger" onclick="deleteTask('${t.id}')">✕</button>`
+      : nextEditButtons(t, t.caption_done, 'updateTaskStatus') + putBackButton(t),
   }));
 
-  const postRows = myPosts.filter(p => p.caption_status !== 'Exported').map(p => ({
+  const postRows = myPosts.filter(p => captionToStatus(p.caption_status) !== 'Exported').map(p => ({
     _isHigh: false,
     _date:   p.date ? new Date(p.date) : new Date('9999-12-31'),
     client:  p.client,
     name:    (p.content_type || 'Post') + ' 📅',
     type:    p.platform || '—',
     date:    ddPill(p.date),
-    status:  `<select onchange="updatePostStatus('${p.id}',this.value)"
-        style="font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--w);cursor:pointer;font-weight:500;">
-        ${TASK_STATUSES.map(s => `<option value="${s}" ${s === (p.caption_status || 'Active') ? 'selected' : ''}>${s}</option>`).join('')}
-      </select>`,
-    note:    `<span style="font-size:11px;color:var(--muted);">${p.notes || ''}</span>`,
-    actions: '',
+    status:  editStatusPill(postAsTask(p), p.caption_status === 'Caption Ready'),
+    note:    changesAsked(p) ? changeNoteHtml(p) : `<span style="font-size:11px;color:var(--muted);">${p.notes || ''}</span>`,
+    actions: nextEditButtons(postAsTask(p), p.caption_status === 'Caption Ready', 'updatePostStatus'),
   }));
 
   let combined = [...taskRows, ...postRows].sort((a, b) => a._date - b._date);
@@ -1097,9 +1144,9 @@ function renderMyTasks() {
         <td>${r.date}</td>
         <td>${r.status}</td>
         <td>${r.note}</td>
-        <td style="display:flex;gap:4px;">${r.actions}</td>
+        <td><div class="btn-row" style="gap:4px;">${r.actions}</div></td>
       </tr>`).join('')
-    : `<tr><td colspan="7" class="empty-state">${filter === 'high' ? 'No high priority tasks.' : `No tasks assigned to ${me}. Add one from the Dashboard.`}</td></tr>`;
+    : `<tr><td colspan="7" class="empty-state">${filter === 'high' ? 'No high priority tasks.' : `Nothing to edit right now. <button class="btn btn-sm btn-primary" onclick="nav('reel-pool')">Pick a reel →</button>`}</td></tr>`;
 
   // ---- Daily Done section (always shown, regardless of filter) ----
   const todayStr = new Date().toISOString().split('T')[0];
@@ -1126,10 +1173,36 @@ function renderMyTasks() {
   }
 }
 
+// Where the edit is right now
+function editStatusPill(t, captionReady) {
+  if (changesAsked(t))                return '<span class="pill pill-danger">Changes needed</span>';
+  if (t.status !== 'Sent for Caption') return '<span class="pill pill-info">Editing</span>';
+  return captionReady ? '<span class="pill pill-success">Caption ready</span>' : '<span class="pill pill-warning">Waiting for caption</span>';
+}
+
+// Buttons that move an edit forward. The purple one is the usual next step.
+function nextEditButtons(t, captionReady, fn) {
+  const btn = (label, status, main) => `<button class="btn btn-sm ${main ? 'btn-primary' : ''}" onclick="${fn}('${t.id}','${status}')">${label}</button>`;
+  const finish = main => btn('Finish → Shanjeev', 'Exported', main);
+  if (t.status === 'Sent for Caption') return finish(captionReady) + btn('↩ Back to editing', 'Active', false);
+  if (changesAsked(t)) return finish(true);
+  return btn('Send for Caption →', 'Sent for Caption', true) + finish(false);
+}
+
 async function updateTaskStatus(id, status) {
-  const now = new Date().toISOString();
-  await dbUpdate('tasks', id, { status, status_updated_at: now });
-  tasks = tasks.map(t => t.id === id ? { ...t, status, status_updated_at: now } : t);
+  const updates = { status, status_updated_at: new Date().toISOString() };
+  // Finished editing → goes to Shanjeev for approval
+  if (status === 'Exported') {
+    const extra = sendForApprovalFields(tasks.find(t => t.id === id));
+    if (!extra) { renderPage(document.querySelector('.page.active')?.id.replace('page-', '')); return; } // cancelled
+    Object.assign(updates, extra);
+  }
+  if (await dbUpdate('tasks', id, updates)) {
+    tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
+    if (status === 'Exported') toast('Sent to Shanjeev for approval.');
+    if (status === 'Sent for Caption') toast('Sent for caption.');
+  }
+  updateStageBadges();
   const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
   if (activePage === 'all-tasks') renderAllTasks();
   else if (activePage === 'team') renderTeam();
@@ -1138,9 +1211,19 @@ async function updateTaskStatus(id, status) {
 }
 
 async function updatePostStatus(id, status) {
-  const now = new Date().toISOString();
-  await dbUpdate('posts', id, { caption_status: status, status_updated_at: now });
-  posts = posts.map(p => p.id === id ? { ...p, caption_status: status, status_updated_at: now } : p);
+  const updates = { caption_status: status, status_updated_at: new Date().toISOString() };
+  // Finished editing → goes to Shanjeev for approval
+  if (status === 'Exported') {
+    const extra = sendForApprovalFields(posts.find(p => p.id === id));
+    if (!extra) { renderPage(document.querySelector('.page.active')?.id.replace('page-', '')); return; } // cancelled
+    Object.assign(updates, extra);
+  }
+  if (await dbUpdate('posts', id, updates)) {
+    posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
+    if (status === 'Exported') toast('Sent to Shanjeev for approval.');
+    if (status === 'Sent for Caption') toast('Sent for caption.');
+  }
+  updateStageBadges();
   const activePage = document.querySelector('.page.active')?.id.replace('page-', '');
   if (activePage === 'all-tasks') renderAllTasks();
   else if (activePage === 'team') renderTeam();
@@ -1200,6 +1283,7 @@ function postAsTask(p) {
     done:      false,
     client_approval: p.client_approval,
     upload_status:   p.upload_status,
+    founder_approval: p.founder_approval,
     created_at:        p.created_at,
     status_updated_at: p.status_updated_at,
   };
@@ -1214,7 +1298,7 @@ function renderAllTasks() {
     ...posts.filter(p => p.assigned_editor).map(postAsTask),
   ];
   // "Active" also covers tasks with no status or an old-style status (anything not yet sent for caption or exported)
-  const matchStatus = t => !sf || (sf === 'Active'
+  const matchStatus = t => !sf || (sf === 'In Editing' ? isInEditing(t) : sf === 'Active'
     ? !['Sent for Caption', 'Exported'].includes(t.status) && !t.done
     : t.status === sf);
   const f = allItems.filter(t => (!of || t.owner === of) && matchStatus(t));
@@ -1265,9 +1349,8 @@ function inCurrentMonth(item) {
 }
 
 function renderKanban() {
-  // 'Exported' videos show in the Client Approval column until they are Published
-  const cols = ['Active', 'Sent for Caption', 'Exported'];
-  const colTitle = { 'Exported': 'Client Approval' };
+  // One column per stage. Cards move by themselves as each step is approved.
+  const cols = ['To Assign', 'Editing', 'Sent for Caption', 'Shanjeev Approval', 'Client Approval', 'Posting Schedule'];
 
   // Current month only
   const allItems = [
@@ -1276,154 +1359,367 @@ function renderKanban() {
   ].filter(inCurrentMonth);
 
   document.getElementById('kanban-board').innerHTML = cols.map(col => {
-    let cards = allItems.filter(t => t.status === col);
-    if (col === 'Exported') cards = cards.filter(t => t.upload_status !== 'Published');
+    const cards = allItems.filter(t => videoStage(t) === col);
     return `<div class="kanban-col">
-      <div class="kanban-col-title">${colTitle[col] || col}<span class="kanban-count">${cards.length}</span></div>
+      <div class="kanban-col-title">${col}<span class="kanban-count">${cards.length}</span></div>
       ${cards.map(t => `
         <div class="kanban-card">
           <div class="kanban-card-title">${t.name}</div>
           <div class="kanban-card-client">${t.client}</div>
           <div class="kanban-card-meta">${avBadge(t.owner)}${t._isPost ? '' : priPill(t.priority)}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:4px;">${fmt(t.deadline)}</div>
-          ${col === 'Exported' ? `<div style="margin-top:6px;">${approvalPill(t.client_approval)}</div>` : ''}
         </div>`).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Empty</div>'}
     </div>`;
   }).join('');
 }
 
 
-// ---- 8b. UPLOADS (Client Approval + Publishing) ----
-// A video lands here automatically as soon as it is marked "Exported".
-// It stays here until its Upload Status is "Published".
+// ---- 8b. VIDEO WORKFLOW ----
+// Add client → schedule shoot → complete shoot & add reels → editor picks a reel
+// → editing → Shanjeev approval → client approval → posting schedule → published.
+// A video's stage is worked out from its saved statuses, so it moves by itself.
 
-const APPROVAL_STATUSES = ['Pending', 'Approved', 'Changes Required'];
-const UPLOAD_STATUSES   = ['Pending', 'Scheduled', 'Published'];
-
-function approvalPill(s) {
-  s = s || 'Pending';
-  const m = { 'Pending': 'pill-warning', 'Approved': 'pill-success', 'Changes Required': 'pill-danger' };
-  return `<span class="pill ${m[s] || 'pill-neutral'}">${s}</span>`;
+// Makes typed text safe to show on the page
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function openLink(url) {
+  return /^https?:\/\//i.test(url || '') ? `<a href="${esc(url)}" target="_blank" rel="noopener" style="font-size:12px;">▶ Open</a>` : esc(url) || '—';
 }
 
-// All exported tasks + posts, in one shape
+// Which step is this video on? (works for tasks, and for posts after postAsTask)
+function videoStage(t) {
+  if (t.status === 'Sent for Caption') return 'Sent for Caption';
+  if (t.status !== 'Exported') {
+    if (t.status !== 'Active' || t.done) return '';
+    return t.owner ? 'Editing' : 'To Assign';
+  }
+  if (t.upload_status === 'Published') return 'Published';
+  // founder_approval is undefined only if SQL Step 21 hasn't been run yet
+  if (t.founder_approval !== undefined && t.founder_approval !== 'Approved') return 'Shanjeev Approval';
+  if (t.client_approval !== 'Approved') return 'Client Approval';
+  return 'Posting Schedule';
+}
+
+function stagePill(t) {
+  const s = videoStage(t);
+  const m = { 'Published': 'pill-success', 'Posting Schedule': 'pill-info' };
+  return `<span class="pill ${m[s] || 'pill-warning'}">${s || 'Done'}</span>`;
+}
+
+// Was this video sent back to the editor?
+function changesAsked(v) { return v.founder_approval === 'Changes Required' || v.client_approval === 'Changes Required'; }
+function changeNoteHtml(v) {
+  return `<span style="color:var(--danger);font-size:11px;font-weight:600;">✏️ ${esc(v.change_note || 'Changes required')}</span>`;
+}
+
+// Extra fields saved when an editor marks a video Exported. Returns null if they press Cancel.
+function sendForApprovalFields(v) {
+  if (!v || v.founder_approval === undefined) return {};
+  const link = prompt('Paste the video link for Shanjeev and the client to review (you can leave it blank):', v.review_link || '');
+  if (link === null) return null;
+  return { founder_approval: 'Pending', client_approval: 'Pending', upload_status: 'Pending', review_link: link.trim() || null };
+}
+
+// All finished tasks + posts, in one shape
 function getUploadItems() {
-  const fromTasks = tasks.filter(t => t.status === 'Exported').map(t => ({
-    table: 'tasks', id: t.id, client: t.client, name: t.name, owner: t.owner,
-    exported: expDate(t), approval: t.client_approval || 'Pending',
-    schedDate: t.scheduled_upload_date || '', upload: t.upload_status || 'Pending', link: t.upload_link || '',
-  }));
-  const fromPosts = posts.filter(p => captionToStatus(p.caption_status) === 'Exported').map(p => ({
-    table: 'posts', id: p.id, client: p.client, name: (p.content_type || 'Post') + ' 📅', owner: p.assigned_editor,
-    exported: expDate(p), approval: p.client_approval || 'Pending',
-    schedDate: p.scheduled_upload_date || p.date || '', upload: p.upload_status || 'Pending', link: p.upload_link || '',
-  }));
-  return [...fromTasks, ...fromPosts];
+  const shape = (v, table, row) => ({
+    table, id: v.id, client: v.client, name: v.name, owner: row.assigned_editor || row.owner,
+    stage: videoStage(v), exported: expDate(row), approvedAt: row.founder_approved_at || expDate(row),
+    schedDate: row.scheduled_upload_date || (table === 'posts' ? row.date : '') || '',
+    reviewLink: row.review_link || '', link: row.upload_link || '', note: row.change_note || '',
+  });
+  return [
+    ...tasks.map(t => shape(t, 'tasks', t)),
+    ...posts.map(p => shape(postAsTask(p), 'posts', p)),
+  ].filter(i => ['Shanjeev Approval', 'Client Approval', 'Posting Schedule', 'Published'].includes(i.stage));
 }
 
-// Works out the next thing someone must do, so nothing sits without an action
-function uploadNextStep(it) {
-  const todayStr = new Date().toISOString().split('T')[0];
-  const waitDays = it.exported ? Math.floor((Date.now() - new Date(it.exported)) / 86400000) : 0;
-  if (it.upload === 'Published') return { text: 'Done — published', urgent: false };
-  if (it.approval === 'Changes Required') return { text: 'Editor to fix changes & re-upload, then set approval back to Pending', urgent: true };
-  if (it.approval === 'Pending') {
-    return waitDays >= 2
-      ? { text: `Follow up with client — waiting ${waitDays} days`, urgent: true }
-      : { text: 'Waiting for client approval', urgent: false };
-  }
-  // Approved from here
-  if (!it.schedDate) return { text: 'Approved — set a publish date', urgent: true };
-  if (it.schedDate < todayStr) {
-    return { text: it.upload === 'Scheduled' ? 'Date passed — confirm it went live & mark Published' : 'Publish date missed — post now or pick a new date', urgent: true };
-  }
-  if (it.upload === 'Pending') return { text: 'Schedule the post on the platform', urgent: false };
-  return { text: 'Scheduled — will go live on ' + fmt(it.schedDate), urgent: false };
+// Refreshes the counts on every step
+function updateStageBadges() { renderWorkflow(); }
+
+// -- What is waiting at each step --
+function sameName(a, b) { return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase(); }
+function clientShoots(c)  { return shoots.filter(s => s.type === 'shoot' && sameName(s.client, c.name)); }
+function clientVideos(c)  { return [...tasks, ...posts.map(postAsTask)].filter(t => sameName(t.client, c.name)); }
+function isOpenShoot(s)   { return s.type === 'shoot' && s.status !== 'Completed'; }
+
+// Tasks + posts an editor is working on. Editors see their own count, owner and manager see everyone's.
+function editingItems() {
+  const all = [...tasks, ...posts.filter(p => p.assigned_editor).map(postAsTask)].filter(isInEditing);
+  return canOpen('all-tasks') ? all : all.filter(t => sameName(t.owner, currentUser));
+}
+function isInEditing(t) { return !!t.owner && t.status !== 'Exported' && !t.done; }
+
+// Save changes to a task or post, then refresh the open page
+async function saveVideo(table, id, updates) {
+  const ok = await dbUpdate(table, id, updates);
+  if (ok && table === 'tasks') tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
+  if (ok && table === 'posts') posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
+  updateStageBadges();
+  renderPage(document.querySelector('.page.active')?.id.replace('page-', ''));
+  return ok;
 }
 
+// -- Shoots: confirm the date, complete the shoot, add its reels --
+function shootStatusPill(s) {
+  const m = { 'Confirmed': 'pill-info', 'Completed': 'pill-success' };
+  return `<span class="pill ${m[s.status] || 'pill-warning'}">${m[s.status] ? s.status : 'Date not confirmed'}</span>`;
+}
+
+function shootStepButton(s) {
+  const btn = (label, action) => `<button class="btn btn-sm ${s.status === 'Completed' ? '' : 'btn-primary'}" onclick="${action}('${s.id}')">${label}</button>`;
+  if (s.status === 'Completed') return btn('+ Add Reels', 'openAddReels');
+  if (s.status === 'Confirmed') return btn('🎬 Complete Shoot', 'openAddReels');
+  return btn('✓ Confirm Date', 'confirmShoot');
+}
+
+async function confirmShoot(id) {
+  if (!(await dbUpdate('shoots', id, { status: 'Confirmed' }))) return;
+  shoots = shoots.map(s => s.id === id ? { ...s, status: 'Confirmed' } : s);
+  toast('Shoot date confirmed.');
+  updateStageBadges();
+  renderShootCal();
+}
+
+function openAddReels(shootId) {
+  const s = shoots.find(x => x.id === shootId);
+  if (!s) return;
+  document.getElementById('modal-reels-title').textContent = `🎬 ${s.client} — reels from the shoot`;
+  document.getElementById('rl-shoot-id').value = shootId;
+  document.getElementById('rl-titles').value   = '';
+  document.getElementById('rl-deadline').value = '';
+  openModal('modal-reels');
+}
+
+// Marks the shoot completed and puts every reel on the "Reels to Edit" page
+async function saveShootReels() {
+  const s        = shoots.find(x => x.id === document.getElementById('rl-shoot-id').value);
+  const titles   = document.getElementById('rl-titles').value.split('\n').map(t => t.trim()).filter(Boolean);
+  const type     = document.getElementById('rl-type').value;
+  const deadline = document.getElementById('rl-deadline').value;
+  if (!s) return;
+  if (!titles.length) { toast('Add at least one reel title.'); return; }
+  if (!deadline)      { toast('Set an editing deadline.'); return; }
+  const client = clients.find(c => c.name.trim().toLowerCase() === (s.client || '').trim().toLowerCase());
+  if (!client) { toast('Add this client on the Clients page first.'); return; }
+
+  const btn = document.getElementById('rl-save-btn');
+  btn.disabled = true; // stops double-clicks from adding the reels twice
+  try {
+    if (s.status !== 'Completed') {
+      if (!(await dbUpdate('shoots', s.id, { status: 'Completed' }))) return;
+      shoots = shoots.map(x => x.id === s.id ? { ...x, status: 'Completed' } : x);
+    }
+    _markLocalWrite();
+    const { data, error } = await sb.from('tasks').insert(titles.map(name => ({
+      client: client.name, name, type, deadline, shoot_id: s.id,
+      owner: null, status: 'Active', priority: 'Medium', blocker: 'None', done: false,
+    }))).select();
+    if (error) { setSyncError(); toast('Save failed: ' + error.message); return; }
+    tasks.unshift(...data);
+    closeModal('modal-reels');
+    toast(`${data.length} reel${data.length > 1 ? 's' : ''} ready for editors to pick.`);
+  } finally {
+    btn.disabled = false;
+    updateStageBadges();
+    renderShootCal();
+  }
+}
+
+// -- Reels to Edit: editors assign a reel to themselves --
+function reelsToPick() {
+  return tasks.filter(t => t.owner === null && VIDEO_TYPES.includes(t.type) && videoStage(t) === 'To Assign');
+}
+
+function renderReelPool() {
+  const list = reelsToPick().sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+  document.getElementById('reel-pool-body').innerHTML = list.map(t => `<tr>
+      <td style="font-weight:600;">${esc(t.name)}</td>
+      <td>${esc(t.client)}</td>
+      <td>${esc(t.type)}</td>
+      <td>${fmt(shoots.find(s => s.id === t.shoot_id)?.date)}</td>
+      <td>${ddPill(t.deadline)}</td>
+      <td><button class="btn btn-sm btn-primary" onclick="pickReel('${t.id}')">Assign to me</button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty-state">No reels waiting. They appear here when a shoot is completed.</td></tr>';
+}
+
+async function pickReel(id) {
+  const me = currentUser;
+  _markLocalWrite();
+  // Only succeeds if nobody else picked it a moment earlier
+  const { data, error } = await sb.from('tasks').update({ owner: me }).eq('id', id).is('owner', null).select();
+  if (error) { toast('Update failed: ' + error.message); return; }
+  if (!data.length) { toast('Someone else just picked this reel.'); await loadAll(); return; }
+  tasks = tasks.map(t => t.id === id ? { ...t, owner: me } : t);
+  toast(`Assigned to ${me} — see My Tasks.`);
+  updateStageBadges();
+  renderReelPool();
+}
+
+// Picked the wrong reel? Put it back for someone else.
+function putBackButton(t) {
+  return t.shoot_id && videoStage(t) === 'Editing' && !changesAsked(t)
+    ? `<button class="btn btn-sm" onclick="saveVideo('tasks','${t.id}',{ owner: null })">↩ Put back</button>` : '';
+}
+
+// -- Approvals: Shanjeev first, then the client --
+function approvalButtons(i, fn) {
+  return `<div class="btn-row" style="flex-wrap:nowrap;">
+    <button class="btn btn-sm btn-primary" onclick="${fn}('${i.table}','${i.id}',true)">✓ Approve</button>
+    <button class="btn btn-sm btn-danger"  onclick="${fn}('${i.table}','${i.id}',false)">✏️ Request Changes</button>
+  </div>`;
+}
+
+function videoNameCell(i) {
+  return `<div style="font-weight:600;">${esc(i.name)}</div>
+    <div style="font-size:11px;color:var(--muted);">${esc(i.client || '—')}${i.owner ? ' · ' + esc(i.owner) : ''}</div>`;
+}
+
+function renderFounderApproval() {
+  const items = getUploadItems().filter(i => i.stage === 'Shanjeev Approval').sort((a, b) => a.exported.localeCompare(b.exported));
+  document.getElementById('founder-approval-body').innerHTML = items.map(i => `<tr>
+      <td>${videoNameCell(i)}${i.note ? `<div style="font-size:11px;margin-top:3px;">Last changes asked — ${esc(i.note)}</div>` : ''}</td>
+      <td>${avBadge(i.owner)}</td>
+      <td>${fmt(i.exported)}</td>
+      <td>${openLink(i.reviewLink)}</td>
+      <td>${approvalButtons(i, 'founderDecision')}</td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty-state">Nothing waiting for your approval 🎉</td></tr>';
+}
+
+async function founderDecision(table, id, approved) {
+  if (currentProfile?.role !== 'owner') { toast('Only Shanjeev can approve here.'); return; }
+  if (!approved) { await sendBackToEditor(table, id, 'Shanjeev'); return; }
+  const ok = await saveVideo(table, id, { founder_approval: 'Approved', founder_approved_at: new Date().toISOString(), client_approval: 'Pending' });
+  if (ok) toast('Approved — moved to the Client Panel.');
+}
+
+async function clientDecision(table, id, approved) {
+  if (!approved) { await sendBackToEditor(table, id, 'Client'); return; }
+  const ok = await saveVideo(table, id, { client_approval: 'Approved' });
+  if (ok) toast('Client approved — set its publish date on the Post Calendar.');
+}
+
+// Back to editing. Once fixed and exported again, it goes through Shanjeev and the client again.
+async function sendBackToEditor(table, id, who) {
+  const note = prompt('What should the editor change?');
+  if (note === null) return;
+  if (!note.trim()) { toast('Write what needs to change.'); return; }
+  const ok = await saveVideo(table, id, {
+    [table === 'tasks' ? 'status' : 'caption_status']: 'Active',
+    status_updated_at: new Date().toISOString(),
+    founder_approval:  who === 'Shanjeev' ? 'Changes Required' : 'Pending',
+    client_approval:   who === 'Client'   ? 'Changes Required' : 'Pending',
+    change_note:       `${who}: ${note.trim()}`,
+  });
+  if (ok) toast('Sent back to the editor.');
+}
+
+// -- Client Panel --
 function renderUploads() {
   const showPublished = document.getElementById('up-show-published')?.checked;
-  const all = getUploadItems();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const all      = getUploadItems();
+  const todayStr = localDateStr();
+  const waiting  = all.filter(i => i.stage === 'Client Approval');
+  const ready    = all.filter(i => i.stage === 'Posting Schedule');
+  const waitDays = i => i.approvedAt ? Math.floor((Date.now() - new Date(i.approvedAt)) / 86400000) : 0;
 
-  // Summary cards (open items only)
-  const open = all.filter(i => i.upload !== 'Published');
-  const cnt = f => open.filter(f).length;
   document.getElementById('up-metrics').innerHTML = `
-    <div class="mcard warning"><div class="mcard-label">Awaiting Approval</div><div class="mcard-val">${cnt(i => i.approval === 'Pending')}</div></div>
-    <div class="mcard danger"><div class="mcard-label">Changes Required</div><div class="mcard-val">${cnt(i => i.approval === 'Changes Required')}</div></div>
-    <div class="mcard purple"><div class="mcard-label">Approved — No Date</div><div class="mcard-val">${cnt(i => i.approval === 'Approved' && !i.schedDate)}</div></div>
-    <div class="mcard info"><div class="mcard-label">Scheduled</div><div class="mcard-val">${cnt(i => i.upload === 'Scheduled')}</div></div>
-    <div class="mcard danger"><div class="mcard-label">Overdue to Publish</div><div class="mcard-val">${cnt(i => i.schedDate && i.schedDate < todayStr)}</div></div>`;
+    <div class="mcard warning"><div class="mcard-label">Awaiting Client</div><div class="mcard-val">${waiting.length}</div></div>
+    <div class="mcard danger"><div class="mcard-label">Waiting 2+ Days</div><div class="mcard-val">${waiting.filter(i => waitDays(i) >= 2).length}</div></div>
+    <div class="mcard purple"><div class="mcard-label">Approved — No Date</div><div class="mcard-val">${ready.filter(i => !i.schedDate).length}</div></div>
+    <div class="mcard info"><div class="mcard-label">Scheduled</div><div class="mcard-val">${ready.filter(i => i.schedDate >= todayStr).length}</div></div>
+    <div class="mcard danger"><div class="mcard-label">Overdue to Publish</div><div class="mcard-val">${ready.filter(i => i.schedDate && i.schedDate < todayStr).length}</div></div>`;
 
-  let items = showPublished ? all : open;
+  let items = showPublished ? [...waiting, ...all.filter(i => i.stage === 'Published')] : waiting;
 
-  // Client dropdown — show one client at a time (defaults to the first client with videos)
+  // Client dropdown
   const clientSel = document.getElementById('up-client');
   const upClients = [...new Set(items.map(i => (i.client || '—').trim()))].sort();
-  if (!upClients.includes(clientSel.value) && clientSel.value !== '__all') clientSel.value = '';
-  const chosen = clientSel.value || upClients[0] || '';
-  clientSel.innerHTML = upClients.map(c => `<option value="${c}" ${c === chosen ? 'selected' : ''}>${c} (${items.filter(i => (i.client || '—').trim() === c).length})</option>`).join('')
-    + `<option value="__all" ${chosen === '__all' ? 'selected' : ''}>All clients</option>`;
-  if (chosen && chosen !== '__all') items = items.filter(i => (i.client || '—').trim() === chosen);
-  // Most recent uploads first (urgent ones are still highlighted in red)
-  items = items.map(i => ({ ...i, next: uploadNextStep(i) }))
-    .sort((a, b) => (b.exported || '').localeCompare(a.exported || ''));
+  const chosen    = upClients.includes(clientSel.value) ? clientSel.value : '';
+  clientSel.innerHTML = '<option value="">All clients</option>'
+    + upClients.map(c => `<option value="${esc(c)}" ${c === chosen ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  if (chosen) items = items.filter(i => (i.client || '—').trim() === chosen);
 
-  const sel = (it, field, opts, val) => `<select onchange="updateUploadField('${it.table}','${it.id}','${field}',this.value)"
-      style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
-      ${opts.map(o => `<option value="${o}" ${o === val ? 'selected' : ''}>${o}</option>`).join('')}
-    </select>`;
-
-  const rows = items.map(it => `
-    <tr style="${it.next.urgent ? 'background:#fef2f2;' : ''}">
-      <td>
-        <div style="font-weight:600;">${it.name}</div>
-        <div style="font-size:11px;color:var(--muted);">${it.client || '—'}${it.owner ? ' · ' + it.owner : ''}</div>
-        <div style="font-size:11px;margin-top:3px;color:${it.next.urgent ? 'var(--danger)' : 'var(--muted)'};font-weight:${it.next.urgent ? '600' : '400'};">➜ ${it.next.text}</div>
-      </td>
-      <td>${fmt(it.exported)}</td>
-      <td>${approvalPill(it.approval)}<div style="margin-top:4px;">${sel(it, 'client_approval', APPROVAL_STATUSES, it.approval)}</div></td>
-      <td><input type="date" value="${it.schedDate}" onchange="updateUploadField('${it.table}','${it.id}','scheduled_upload_date',this.value)"
-            style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);"></td>
-      <td>${sel(it, 'upload_status', UPLOAD_STATUSES, it.upload)}</td>
-      <td style="white-space:nowrap;"><input type="url" value="${it.link}" placeholder="Paste link" onchange="updateUploadField('${it.table}','${it.id}','upload_link',this.value.trim())"
-            style="width:150px;font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
-          ${it.link ? `<a href="${it.link}" target="_blank" rel="noopener" style="font-size:12px;">↗</a>` : ''}</td>
-    </tr>`).join('') || `<tr><td colspan="6" class="empty-state">No videos waiting in Uploads.</td></tr>`;
+  const rows = items.map(i => {
+    const late = i.stage === 'Client Approval' && waitDays(i) >= 2;
+    return `<tr style="${late ? 'background:#fef2f2;' : ''}">
+      <td>${videoNameCell(i)}${late ? `<div style="font-size:11px;color:var(--danger);font-weight:600;">➜ Follow up with client — waiting ${waitDays(i)} days</div>` : ''}</td>
+      <td>${fmt(i.approvedAt)}</td>
+      <td>${openLink(i.stage === 'Published' ? i.link || i.reviewLink : i.reviewLink)}</td>
+      <td>${i.stage === 'Published' ? '<span class="pill pill-success">Published</span>' : approvalButtons(i, 'clientDecision')}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="4" class="empty-state">No videos waiting for client approval.</td></tr>';
 
   document.getElementById('uploads-body').innerHTML = `
     <div style="overflow-x:auto;">
       <table>
-        <thead><tr><th>Video Name</th><th>Exported &amp; Uploaded</th><th>Client Approval</th><th>Scheduled Upload Date</th><th>Upload Status</th><th>Link</th></tr></thead>
+        <thead><tr><th>Video</th><th>Shanjeev Approved</th><th>Review Link</th><th>Client's Answer</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
 }
 
-async function updateUploadField(table, id, field, value) {
-  const updates = { [field]: value || null };
-  // Guard rails so nothing gets marked ahead of its step
-  if (field === 'upload_status' && value === 'Scheduled') {
-    const it = getUploadItems().find(i => i.id === id);
-    if (it && !it.schedDate) { toast('Set a Scheduled Upload Date first.'); renderUploads(); return; }
+// -- Posting schedule: the client-approved list on the Post Calendar page --
+function renderReadyToPost(filterClient) {
+  const todayStr = localDateStr();
+  const canEdit  = currentProfile?.role !== 'editor'; // editors can look, not change
+  const items = getUploadItems()
+    .filter(i => i.stage === 'Posting Schedule' && (!filterClient || i.client === filterClient))
+    .sort((a, b) => a.schedDate.localeCompare(b.schedDate)); // videos without a date come first
+  document.getElementById('ready-to-post-count').textContent = items.length || '';
+  const box = 'font-size:12px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);';
+  document.getElementById('ready-to-post-body').innerHTML = items.map(i => {
+    const status = !i.schedDate ? '<span class="pill pill-warning">Set a date</span>'
+      : i.schedDate < todayStr  ? '<span class="pill pill-danger">Date passed</span>'
+      : '<span class="pill pill-info">Scheduled</span>';
+    return `<tr>
+      <td>${videoNameCell(i)}</td>
+      <td>${canEdit ? `<input type="date" value="${i.schedDate}" style="${box}" onchange="setPublishDate('${i.table}','${i.id}',this.value)">` : fmt(i.schedDate)}</td>
+      <td>${status}</td>
+      <td>${canEdit ? `<input type="url" value="${esc(i.link)}" placeholder="Paste link" style="${box}width:150px;" onchange="saveVideo('${i.table}','${i.id}',{ upload_link: this.value.trim() || null })">` : openLink(i.link)}</td>
+      <td>${canEdit ? `<button class="btn btn-sm btn-primary" onclick="markPublished('${i.table}','${i.id}')">✓ Mark Published</button>` : ''}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty-state">No videos yet. They appear here as soon as the client approves.</td></tr>';
+}
+
+async function setPublishDate(table, id, date) {
+  if (table === 'posts' && !date) { toast('A post day needs a date.'); renderPostCal(); return; }
+  const updates = { scheduled_upload_date: date || null, upload_status: date ? 'Scheduled' : 'Pending' };
+  if (table === 'posts') updates.date = date; // keep the post day on the same date
+  if (!(await saveVideo(table, id, updates))) return;
+  if (table === 'tasks') await syncPipeline(id);
+  if (date) toast('Scheduled for ' + fmt(date) + '.');
+}
+
+async function markPublished(table, id) {
+  const item = getUploadItems().find(i => i.id === id);
+  if (!item || item.stage !== 'Posting Schedule') return;
+  if (!item.schedDate) { toast('Set a publish date first.'); return; }
+  if (!confirm(`Mark "${item.name}" as published?`)) return;
+  if (!(await saveVideo(table, id, { upload_status: 'Published' }))) return;
+  if (table === 'tasks') await syncPipeline(id);
+  toast('Published!');
+  await addPublishedReelToAudit(table, id);
+}
+
+// Keeps the Post Pipeline page matching the calendar
+async function syncPipeline(taskId) {
+  const t = tasks.find(x => x.id === taskId);
+  const row = pipeline.find(p => p.task_id === taskId);
+  if (!t || (!row && !t.scheduled_upload_date)) return;
+  const posted = t.upload_status === 'Published';
+  const fields = {
+    planned_date: t.scheduled_upload_date, is_exported: true, client_approved: true, is_posted: posted,
+    posted_date: posted ? localDateStr() : null,
+    content_status: posted ? 'Posted' : t.scheduled_upload_date ? 'Scheduled' : 'Approved',
+  };
+  if (row) {
+    if (await dbUpdate('pipeline', row.id, fields)) pipeline = pipeline.map(p => p.id === row.id ? { ...p, ...fields } : p);
+  } else {
+    const saved = await dbInsert('pipeline', { client: t.client, content_title: t.name, task_id: t.id, ...fields }, true);
+    if (saved) pipeline.push(saved);
   }
-  if (field === 'upload_status' && value !== 'Pending') {
-    const it = getUploadItems().find(i => i.id === id);
-    if (it && it.approval !== 'Approved' && !confirm('Client has not approved this video yet. Continue anyway?')) { renderUploads(); return; }
-  }
-  const ok = await dbUpdate(table, id, updates);
-  if (!ok) { renderUploads(); return; }
-  if (table === 'tasks') tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
-  else posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
-  if (field === 'upload_status' && value === 'Published') await addPublishedReelToAudit(table, id);
-  if (field === 'upload_link') {
-    const reel = clientReels.find(r => r.source_id === id);
-    if (reel && (await dbUpdate('client_reels', reel.id, { link: updates.upload_link }))) {
-      clientReels = clientReels.map(r => r.id === reel.id ? { ...r, link: updates.upload_link } : r);
-    }
-  }
-  renderUploads();
 }
 
 // When a reel is marked Published, add it to that client's Client Audit reel list (once)
@@ -1488,13 +1784,31 @@ function renderCompletedTasks() {
 
 // The only place clients are added. Task forms pick from this list.
 function renderClients() {
-  document.getElementById('clients-body').innerHTML = clients.map(c => `
-    <div class="alert-row">
-      <div style="flex:1;font-size:13px;font-weight:600;">${c.name}</div>
-      <div style="font-size:12px;color:var(--muted);margin-right:8px;">${tasks.filter(t => t.client === c.name).length} tasks</div>
+  document.getElementById('clients-body').innerHTML = clients.map(c => {
+    const videos     = clientVideos(c);
+    const openShoots = clientShoots(c).filter(isOpenShoot).length;
+    // One chip per step that has something for this client. Click it to go there.
+    const chip = (n, label, page) => !n ? '' : canOpen(page)
+      ? `<button class="chip" onclick="nav('${page}')">${label} <b>${n}</b></button>` : `<span class="chip">${label} <b>${n}</b></span>`;
+    const at = stage => videos.filter(t => videoStage(t) === stage).length;
+    const chips = chip(openShoots, '📷 Shoot', 'shoot-cal')
+      + chip(at('To Assign'), '🎬 To pick', 'reel-pool')
+      + chip(videos.filter(isInEditing).length, '✂️ Editing', 'all-tasks')
+      + chip(at('Shanjeev Approval'), '✅ Shanjeev', 'founder-approval')
+      + chip(at('Client Approval'), '🤝 Client', 'uploads')
+      + chip(at('Posting Schedule'), '📅 To post', 'post-cal');
+    const published = at('Published');
+    return `<div class="alert-row" style="align-items:center;flex-wrap:wrap;">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-size:14px;font-weight:600;">${esc(c.name)}</div>
+        <div class="btn-row" style="gap:6px;margin-top:6px;">${chips || '<span style="font-size:12px;color:var(--muted);">Nothing in progress — schedule the next shoot</span>'}</div>
+        ${published ? `<div style="font-size:11px;color:var(--muted);margin-top:5px;">${published} published</div>` : ''}
+      </div>
+      <button class="btn btn-sm ${chips ? '' : 'btn-primary'}" onclick="openAddShoot('${c.id}')">📷 Schedule Shoot</button>
       <button class="btn btn-sm" onclick="openClientAudit('${c.id}')">📊 Audit</button>
       <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>
-    </div>`).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
+    </div>`;
+  }).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
 }
 
 async function addClient() {
@@ -1510,6 +1824,7 @@ async function addClient() {
   splitTasksByClient();
   populateTeamDropdowns();
   renderClients();
+  openAddShoot(saved.id); // next step: schedule the shoot
 }
 
 async function deleteClient(id) {
@@ -1908,25 +2223,35 @@ function buildCal(calType, month, events, dotKeyFn) {
 
 function renderShootCal() {
   buildCal('shoot', shootCalMonth, shoots, e => e.type === 'meeting' ? 'meeting' : 'shoot');
-  document.getElementById('shoot-list').innerHTML = shoots.length
-    ? shoots.sort((a, b) => new Date(a.date) - new Date(b.date)).map(s => `
-        <div class="alert-row">
-          <div class="adot ${s.type === 'shoot' ? 'adot-purple' : 'adot-blue'}"></div>
-          <div style="flex:1;">
-            <div style="font-size:13px;font-weight:600;">${s.client} — ${s.type === 'shoot' ? 'Shoot' : 'Meeting'}</div>
-            <div style="font-size:12px;color:var(--muted);">${fmt(s.date)} · ${s.owner || ''} · ${s.notes || ''}</div>
-          </div>
-          <button class="btn btn-sm btn-primary" style="font-size:11px;" onclick="openEditShoot('${s.id}')">Edit</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteShoot('${s.id}')">✕</button>
-        </div>`).join('')
-    : '<div class="empty-state">No shoots scheduled.</div>';
+  const todayStr = localDateStr();
+  const row = s => {
+    const late = isOpenShoot(s) && s.date < todayStr;
+    return `<div class="alert-row" style="align-items:center;flex-wrap:wrap;">
+      <div class="adot ${late ? 'adot-red' : s.type === 'shoot' ? 'adot-purple' : 'adot-blue'}" style="margin-top:0;"></div>
+      <div style="flex:1;min-width:200px;">
+        <div style="font-size:13px;font-weight:600;">${esc(s.client)} — ${s.type === 'shoot' ? 'Shoot' : 'Meeting'} ${s.type === 'shoot' ? shootStatusPill(s) : ''}</div>
+        <div style="font-size:12px;color:var(--muted);">${[fmt(s.date), esc(s.owner), esc(s.notes)].filter(Boolean).join(' · ')}${late ? ' · <strong style="color:var(--danger);">Shoot day has passed</strong>' : ''}</div>
+      </div>
+      ${s.type === 'shoot' ? shootStepButton(s) : ''}
+      <button class="btn btn-sm" onclick="openEditShoot('${s.id}')">Edit</button>
+      <button class="btn btn-sm btn-danger" onclick="deleteShoot('${s.id}')">✕</button>
+    </div>`;
+  };
+  // Shoots that still need something come first. Finished ones are tucked away below.
+  const sorted = [...shoots].sort((a, b) => new Date(a.date) - new Date(b.date));
+  const isOpen = s => s.type === 'shoot' ? isOpenShoot(s) : s.date >= todayStr;
+  const open = sorted.filter(isOpen), done = sorted.filter(s => !isOpen(s)).reverse();
+  const doneIsOpen = document.querySelector('#shoot-list details')?.open;
+  document.getElementById('shoot-list').innerHTML =
+    (open.map(row).join('') || '<div class="empty-state">No upcoming shoots. Click "+ Add Shoot" to schedule one.</div>')
+    + (done.length ? `<details class="fold" ${doneIsOpen ? 'open' : ''}><summary>Finished (${done.length})</summary>${done.map(row).join('')}</details>` : '');
 }
 
 function renderPostCal() {
   // Populate client filter dropdown
   const clientFilter = document.getElementById('post-cal-client-filter');
   if (clientFilter) {
-    const clients = [...new Set(posts.map(p => p.client))].sort();
+    const clients = [...new Set([...posts, ...getUploadItems().filter(i => i.stage === 'Posting Schedule')].map(p => p.client))].sort();
     const current = clientFilter.value;
     clientFilter.innerHTML = '<option value="">All Clients</option>' +
       clients.map(c => `<option value="${c}" ${c === current ? 'selected' : ''}>${c}</option>`).join('');
@@ -1935,7 +2260,12 @@ function renderPostCal() {
   const filterClient = clientFilter ? clientFilter.value : '';
   const filtered = filterClient ? posts.filter(p => p.client === filterClient) : posts;
 
-  buildCal('post', postCalMonth, filtered, () => 'post');
+  // Client-approved videos: list at the top + shown on the calendar once they have a date
+  renderReadyToPost(filterClient);
+  const videoDays = getUploadItems()
+    .filter(i => i.table === 'tasks' && i.schedDate && ['Posting Schedule', 'Published'].includes(i.stage) && (!filterClient || i.client === filterClient))
+    .map(i => ({ date: i.schedDate, client: `${i.stage === 'Published' ? '✓ ' : ''}${esc(i.client)} — ${esc(i.name)}` }));
+  buildCal('post', postCalMonth, [...filtered, ...videoDays], () => 'post');
   document.getElementById('post-list').innerHTML = filtered.length
     ? filtered.sort((a, b) => new Date(a.date) - new Date(b.date)).map(p => `
         <div class="alert-row">
@@ -1962,7 +2292,7 @@ function nextMonth(t) {
   else               { postCalMonth  = new Date(postCalMonth.getFullYear(),  postCalMonth.getMonth()  + 1, 1); renderPostCal(); }
 }
 
-async function deleteShoot(id) { await dbDelete('shoots', id); shoots = shoots.filter(s => s.id !== id); renderShootCal(); }
+async function deleteShoot(id) { await dbDelete('shoots', id); shoots = shoots.filter(s => s.id !== id); updateStageBadges(); renderShootCal(); }
 async function deletePost(id)  { await dbDelete('posts',  id); posts  = posts.filter(p  => p.id !== id); renderPostCal(); }
 
 
@@ -2156,6 +2486,8 @@ function renderPipeline() {
 async function togglePipelineFlag(id, field) {
   const item = pipeline.find(p => p.id === id);
   if (!item) return;
+  // Reels that came from a shoot update here by themselves
+  if (item.task_id && tasks.some(t => t.id === item.task_id && t.shoot_id)) { toast('This updates automatically from the Post Calendar.'); return; }
   const newVal = !item[field];
   const updates = { [field]: newVal };
   if (field === 'is_posted') updates.posted_date = newVal ? new Date().toISOString().split('T')[0] : null;
@@ -2343,9 +2675,26 @@ async function saveTask() {
   }
 }
 
+// Client suggestions in the shoot form come from the Clients page
+function fillShootClientList() {
+  document.getElementById('sh-client-list').innerHTML = clients.map(c => `<option value="${esc(c.name)}"></option>`).join('');
+}
+
+// Opens a blank shoot form. Pass a client's id to fill in their name.
+function openAddShoot(clientId = '') {
+  fillShootClientList();
+  document.getElementById('modal-shoot-title').textContent = '📷 Add Shoot Day';
+  document.getElementById('sh-edit-id').value = '';
+  document.getElementById('sh-client').value  = clients.find(c => c.id === clientId)?.name || '';
+  document.getElementById('sh-type').value    = 'shoot';
+  document.getElementById('sh-notes').value   = '';
+  openModal('modal-shoot');
+}
+
 function openEditShoot(id) {
   const s = shoots.find(s => s.id === id);
   if (!s) return;
+  fillShootClientList();
   document.getElementById('modal-shoot-title').textContent = '✏️ Edit Shoot Day';
   document.getElementById('sh-edit-id').value  = id;
   document.getElementById('sh-client').value   = s.client || '';
@@ -2358,9 +2707,13 @@ function openEditShoot(id) {
 
 async function saveShoot() {
   const editId = document.getElementById('sh-edit-id').value;
-  const client = document.getElementById('sh-client').value.trim();
+  let client   = document.getElementById('sh-client').value.trim();
   const date   = document.getElementById('sh-date').value;
   if (!client || !date) { toast('Client and date required.'); return; }
+  // A new shoot needs a client from the Clients page (meetings can be with anyone)
+  const listed = clients.find(c => c.name.trim().toLowerCase() === client.toLowerCase());
+  if (listed) client = listed.name;
+  else if (!editId && clientsLoaded && document.getElementById('sh-type').value === 'shoot') { toast('Add this client on the Clients page first.'); return; }
   const row = {
     client, date,
     type:  document.getElementById('sh-type').value,
@@ -2374,7 +2727,7 @@ async function saveShoot() {
     renderShootCal();
   } else {
     const saved = await dbInsert('shoots', row);
-    if (saved) { shoots.push(saved); closeModal('modal-shoot'); renderShootCal(); }
+    if (saved) { shoots.push(saved); closeModal('modal-shoot'); nav('shoot-cal'); }
   }
 }
 
@@ -2410,7 +2763,8 @@ async function savePost() {
     notes:            document.getElementById('po-notes').value,
   };
   if (editId) {
-    // Edit mode
+    // Edit mode — keep the current stage if the Caption box has no matching option (e.g. Exported)
+    if (!row.caption_status) row.caption_status = posts.find(p => p.id === editId)?.caption_status || 'Pending';
     await dbUpdate('posts', editId, row);
     posts = posts.map(p => p.id === editId ? { ...p, ...row } : p);
     if (btn) { btn.disabled = false; btn.textContent = 'Save'; }

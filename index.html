@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=39">
 </head>
 <body>
 
@@ -109,40 +109,39 @@
     </div>
 
     <!-- Navigation links -->
-    <div class="nav-section">Overview</div>
-    <div class="nav-item active" onclick="nav('dashboard',this)"><span class="nav-icon">🏠</span> Dashboard</div>
-    <div class="nav-item"        onclick="nav('my-tasks',this)"><span class="nav-icon">✅</span> My Tasks</div>
-    <div class="nav-item"        onclick="nav('daily-update',this)"><span class="nav-icon">📝</span> Attendance</div>
+    <div class="nav-section">Today</div>
+      <div class="nav-item active" data-page="dashboard" onclick="nav('dashboard')"><span class="nav-icon">🏠</span> Dashboard</div>
+      <div class="nav-item" data-page="my-tasks" onclick="nav('my-tasks')"><span class="nav-icon">📌</span> My Tasks</div>
+      <div class="nav-item" data-page="daily-update" onclick="nav('daily-update')"><span class="nav-icon">📝</span> Attendance</div>
 
-    <div class="nav-section" data-section="work">Work</div>
-    <div class="nav-item" data-section="work" onclick="nav('all-tasks',this)"><span class="nav-icon">📋</span> All Tasks</div>
-    <div class="nav-item" data-section="work" onclick="nav('kanban',this)">   <span class="nav-icon">🗂️</span> Kanban Board</div>
-    <div class="nav-item" data-section="work" onclick="nav('uploads',this)">  <span class="nav-icon">📤</span> Uploads</div>
-    <div class="nav-item" data-section="work" onclick="nav('clients',this)">  <span class="nav-icon">🏢</span> Clients</div>
-    <div class="nav-item" data-section="work" onclick="nav('completed-tasks',this)"><span class="nav-icon">📁</span> Completed Tasks</div>
-    <div class="nav-item" data-section="work" onclick="nav('client-audit',this)"><span class="nav-icon">📊</span> Client Audit</div>
-    <div class="nav-item" data-section="work" onclick="nav('team',this)">     <span class="nav-icon">👥</span> Team View</div>
-    <div class="nav-item" data-section="work" onclick="nav('team-daily',this)"><span class="nav-icon">📊</span> Team Daily</div>
+    <!-- Steps 1–7, filled in by renderWorkflow() in app.js -->
+    <div class="nav-section">Workflow</div>
+    <div id="workflow-menu"></div>
 
-    <div class="nav-section" data-section="planning">Planning</div>
-    <div class="nav-item" data-section="planning" onclick="nav('shoot-cal',this)"><span class="nav-icon">📷</span> Shoot Calendar</div>
-    <div class="nav-item" data-section="planning" onclick="nav('post-cal',this)"> <span class="nav-icon">📅</span> Post Calendar</div>
-    <div class="nav-item" data-section="planning" onclick="nav('pipeline',this)"> <span class="nav-icon">🚀</span> Post Pipeline</div>
-    <div class="nav-item" data-section="planning" onclick="nav('expenses',this)"><span class="nav-icon">💸</span> Daily Expenses</div>
-
-    <div class="nav-section" data-section="founder">Founder</div>
-    <div class="nav-item" data-section="founder" onclick="nav('founder-panel',this)"><span class="nav-icon">⚡</span> Command Panel</div>
-    <div class="nav-item" data-section="founder" onclick="nav('ideas',this)"><span class="nav-icon">💡</span> Ideas</div>
-    <div class="nav-item" data-section="founder" onclick="nav('client-followup',this)"><span class="nav-icon">🤝</span> Client Follow-Up</div>
-    <div class="nav-item" data-section="founder" onclick="nav('performance',this)"><span class="nav-icon">🏆</span> Performance</div>
-    <div class="nav-item" data-section="founder" onclick="nav('members',this)"><span class="nav-icon">👤</span> Team Members</div>
-
-    <div class="nav-section" data-section="finance">Finance</div>
-    <div class="nav-item" data-section="finance" onclick="nav('payments',this)">
-      <span class="nav-icon">💰</span> Payments
-      <span class="notif" id="pay-notif" style="display:none;"></span>
-    </div>
-    <div class="nav-item" data-section="finance" onclick="nav('invoices',this)"><span class="nav-icon">🧾</span> Invoices</div>
+    <!-- Click a heading to open or close it -->
+    <details class="nav-group">
+      <summary class="nav-section">Team &amp; Reports</summary>
+      <div class="nav-item" data-page="kanban" onclick="nav('kanban')"><span class="nav-icon">🗂️</span> Kanban Board</div>
+      <div class="nav-item" data-page="team" onclick="nav('team')"><span class="nav-icon">👥</span> Team View</div>
+      <div class="nav-item" data-page="team-daily" onclick="nav('team-daily')"><span class="nav-icon">📊</span> Team Daily</div>
+      <div class="nav-item" data-page="client-audit" onclick="nav('client-audit')"><span class="nav-icon">📈</span> Client Audit</div>
+      <div class="nav-item" data-page="completed-tasks" onclick="nav('completed-tasks')"><span class="nav-icon">📁</span> Completed Tasks</div>
+      <div class="nav-item" data-page="pipeline" onclick="nav('pipeline')"><span class="nav-icon">🚀</span> Post Pipeline</div>
+      <div class="nav-item" data-page="expenses" onclick="nav('expenses')"><span class="nav-icon">💸</span> Daily Expenses</div>
+    </details>
+    <details class="nav-group">
+      <summary class="nav-section">Founder</summary>
+      <div class="nav-item" data-page="founder-panel" onclick="nav('founder-panel')"><span class="nav-icon">⚡</span> Command Panel</div>
+      <div class="nav-item" data-page="ideas" onclick="nav('ideas')"><span class="nav-icon">💡</span> Ideas</div>
+      <div class="nav-item" data-page="client-followup" onclick="nav('client-followup')"><span class="nav-icon">📞</span> Client Follow-Up</div>
+      <div class="nav-item" data-page="performance" onclick="nav('performance')"><span class="nav-icon">🏆</span> Performance</div>
+      <div class="nav-item" data-page="members" onclick="nav('members')"><span class="nav-icon">👤</span> Team Members</div>
+    </details>
+    <details class="nav-group">
+      <summary class="nav-section">Finance <span class="notif" id="pay-notif" style="display:none;"></span></summary>
+      <div class="nav-item" data-page="payments" onclick="nav('payments')"><span class="nav-icon">💰</span> Payments</div>
+      <div class="nav-item" data-page="invoices" onclick="nav('invoices')"><span class="nav-icon">🧾</span> Invoices</div>
+    </details>
 
     <div class="sidebar-footer">
       <div class="sync-status">
@@ -160,6 +159,9 @@
   <!-- MAIN CONTENT AREA -->
   <div class="content">
 
+    <!-- Workflow steps — shown on the dashboard and on every step's page -->
+    <div class="step-bar" id="step-bar" style="display:none;"></div>
+
     <!-- =====================================================
          DASHBOARD PAGE
          ===================================================== -->
@@ -171,6 +173,12 @@
         </div>
         <button class="btn btn-primary btn-sm" onclick="populateTeamDropdowns();openModal('modal-task')">+ Add Task</button>
       </div>
+      <!-- What to do next — one line per workflow step that has something waiting -->
+      <div class="card">
+        <div class="card-header"><span class="card-title">👉 What to do next</span></div>
+        <div class="card-body" id="do-next-body"></div>
+      </div>
+
       <!-- Pending approvals — only visible to Shanju when there are pending users -->
       <div class="card" id="pending-approvals-card" style="display:none;border:2px solid var(--warning);">
         <div class="card-header">
@@ -285,7 +293,7 @@
       <div class="topbar">
         <div>
           <div class="page-title" id="my-tasks-title">My Tasks</div>
-          <div class="page-sub">Your assigned tasks and posts</div>
+          <div class="page-sub">Edit, send for caption, then finish → it goes to Shanjeev</div>
         </div>
         <select id="my-tasks-filter" onchange="renderMyTasks()"
           style="padding:6px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;background:var(--w);">
@@ -302,7 +310,7 @@
         <div class="tbl-wrap">
           <table>
             <thead id="my-tasks-thead">
-              <tr><th>Client</th><th>Task / Content</th><th>Type</th><th>Date</th><th>Status</th><th>Notes / Next Step</th><th></th></tr>
+              <tr><th>Client</th><th>Task / Content</th><th>Type</th><th>Deadline</th><th>Status</th><th>Notes</th><th>Next Step</th></tr>
             </thead>
             <tbody id="my-task-body"><tr><td colspan="7" class="loading"><div class="spinner"></div></td></tr></tbody>
           </table>
@@ -326,13 +334,55 @@
 
 
     <!-- =====================================================
+         REELS TO EDIT PAGE — reels from completed shoots, waiting for an editor
+         ===================================================== -->
+    <div class="page" id="page-reel-pool">
+      <div class="topbar">
+        <div>
+          <div class="page-title">🎬 Reels to Edit</div>
+          <div class="page-sub">Pick a reel by its title → it moves to your editing list</div>
+        </div>
+      </div>
+      <div class="card" style="padding:0;">
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Reel</th><th>Client</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th></th></tr></thead>
+            <tbody id="reel-pool-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- =====================================================
+         SHANJEEV APPROVAL PAGE — edited videos waiting for final approval (owner only)
+         ===================================================== -->
+    <div class="page" id="page-founder-approval">
+      <div class="topbar">
+        <div>
+          <div class="page-title">✅ Shanjeev Approval</div>
+          <div class="page-sub">Approve → goes to the Client Panel. Request changes → goes back to the editor.</div>
+        </div>
+      </div>
+      <div class="card" style="padding:0;">
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Video</th><th>Editor</th><th>Finished</th><th>Review Link</th><th></th></tr></thead>
+            <tbody id="founder-approval-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- =====================================================
          ALL TASKS PAGE
          ===================================================== -->
     <div class="page" id="page-all-tasks">
       <div class="topbar">
         <div>
           <div class="page-title">All Tasks</div>
-          <div class="page-sub">Every task across all clients</div>
+          <div class="page-sub">Everything being edited. Finished videos go to Shanjeev → then the client</div>
         </div>
         <div class="btn-row">
           <select id="at-owner" onchange="renderAllTasks()" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);">
@@ -340,7 +390,8 @@
           </select>
           <select id="at-status" onchange="renderAllTasks()" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);">
             <option value="">All status</option>
-            <option selected>Active</option>
+            <option selected>In Editing</option>
+            <option>Active</option>
             <option>Sent for Caption</option>
             <option>Exported</option>
           </select>
@@ -447,7 +498,7 @@
       <div class="topbar">
         <div>
           <div class="page-title">🏢 Clients</div>
-          <div class="page-sub">Only clients listed here can be picked when adding a task</div>
+          <div class="page-sub">Add a client → schedule their shoot. See where each client's videos are</div>
         </div>
       </div>
       <div class="card" style="max-width:720px;">
@@ -463,13 +514,13 @@
     </div>
 
     <!-- =====================================================
-         UPLOADS PAGE — exported videos: client approval + publishing
+         CLIENT PANEL PAGE — videos Shanjeev approved, waiting for the client's approval
          ===================================================== -->
     <div class="page" id="page-uploads">
       <div class="topbar">
         <div>
-          <div class="page-title">📤 Uploads</div>
-          <div class="page-sub">Exported videos — client approval &amp; publish date</div>
+          <div class="page-title">🤝 Client Panel</div>
+          <div class="page-sub">Send the link to the client → record their answer. Approved videos go to the Post Calendar</div>
         </div>
         <div class="btn-row" style="gap:10px;align-items:center;">
           <select id="up-client" onchange="renderUploads()"
@@ -520,9 +571,13 @@
       <div class="topbar">
         <div>
           <div class="page-title">📷 Shoot Calendar</div>
-          <div class="page-sub">Add and track all shoot days</div>
+          <div class="page-sub">Confirm the date → complete the shoot → add its reels</div>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="document.getElementById('sh-edit-id').value='';document.getElementById('modal-shoot-title').textContent='📷 Add Shoot Day';openModal('modal-shoot')">+ Add Shoot</button>
+        <button class="btn btn-primary btn-sm" onclick="openAddShoot()">+ Add Shoot</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">Shoots to do</span></div>
+        <div class="card-body"><div id="shoot-list"></div></div>
       </div>
       <div class="card">
         <div class="card-header">
@@ -538,10 +593,6 @@
         </div>
         <div class="card-body"><div class="cal-grid" id="shoot-cal-grid"></div></div>
       </div>
-      <div class="card">
-        <div class="card-header"><span class="card-title">Upcoming Shoots</span></div>
-        <div class="card-body"><div id="shoot-list"></div></div>
-      </div>
     </div>
 
 
@@ -552,7 +603,7 @@
       <div class="topbar">
         <div>
           <div class="page-title">📅 Post Calendar</div>
-          <div class="page-sub">Plan and track all posting days</div>
+          <div class="page-sub">Set the publish date → mark it published once it's live</div>
         </div>
         <div class="btn-row">
           <select id="post-cal-client-filter" onchange="renderPostCal()"
@@ -560,6 +611,16 @@
             <option value="">All clients</option>
           </select>
           <button class="btn btn-primary btn-sm" onclick="populateEditorDropdown();document.getElementById('po-edit-id').value='';document.getElementById('modal-post-title').textContent='📅 Add Post Day';openModal('modal-post')">+ Add Post Day</button>
+        </div>
+      </div>
+      <!-- Videos the client approved — set the publish date here -->
+      <div class="card">
+        <div class="card-header"><span class="card-title">✅ Client-Approved Videos</span><span class="pill pill-neutral" id="ready-to-post-count"></span></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Video</th><th>Publish Date</th><th>Status</th><th>Live Post Link</th><th></th></tr></thead>
+            <tbody id="ready-to-post-body"></tbody>
+          </table>
         </div>
       </div>
       <div class="card">
@@ -957,13 +1018,35 @@
   </div>
 </div>
 
+<!-- Complete Shoot — add the reels captured -->
+<div class="modal-overlay" id="modal-reels">
+  <div class="modal">
+    <div class="modal-title" id="modal-reels-title">🎬 Add Reels</div>
+    <input type="hidden" id="rl-shoot-id">
+    <div class="fg"><label>Reel titles — one per line</label><textarea id="rl-titles" rows="7" placeholder="Founder story&#10;Product close-up&#10;Customer testimonial"></textarea></div>
+    <div class="form-grid">
+      <div class="fg"><label>Type</label>
+        <select id="rl-type">
+          <option>Reel</option><option>Promo Video</option><option>Talking Head Video</option><option>Ad Video</option>
+          <option>Content Video</option><option>YouTube Video</option><option>Short Video</option>
+        </select>
+      </div>
+      <div class="fg"><label>Editing Deadline</label><input type="date" id="rl-deadline"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('modal-reels')">Cancel</button>
+      <button class="btn btn-primary" id="rl-save-btn" onclick="saveShootReels()">Save Reels</button>
+    </div>
+  </div>
+</div>
+
 <!-- Add / Edit Shoot -->
 <div class="modal-overlay" id="modal-shoot">
   <div class="modal">
     <div class="modal-title" id="modal-shoot-title">📷 Add Shoot Day</div>
     <input type="hidden" id="sh-edit-id">
     <div class="form-grid">
-      <div class="fg"><label>Client</label><input id="sh-client" placeholder="e.g. Vivaash"></div>
+      <div class="fg"><label>Client</label><input id="sh-client" list="sh-client-list" placeholder="e.g. Vivaash"><datalist id="sh-client-list"></datalist></div>
       <div class="fg"><label>Date</label><input type="date" id="sh-date"></div>
       <div class="fg"><label>Type</label>
         <select id="sh-type"><option value="shoot">Shoot Day</option><option value="meeting">Meeting</option></select>
@@ -1287,7 +1370,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=37"></script>
+<script src="app.js?v=39"></script>
 
 </body>
 </html>

@@ -40,10 +40,10 @@ body {
 
 /* ---- Layout ---- */
 .shell   { display: flex; min-height: 100vh; }
-.content { flex: 1; overflow-y: auto; padding: 24px; }
+.content { flex: 1; min-width: 0; padding: 24px; }
 
 /* ---- Sidebar ---- */
-.sidebar { width: 220px; background: linear-gradient(180deg, var(--p900), var(--p700)); flex-shrink: 0; display: flex; flex-direction: column; }
+.sidebar { width: 220px; background: linear-gradient(180deg, var(--p900), var(--p700)); flex-shrink: 0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .sidebar-logo { padding: 20px 16px 16px; border-bottom: 1px solid rgba(255,255,255,0.1); }
 .sidebar-logo .name { font-size: 15px; font-weight: 700; color: #fff; }
 .sidebar-logo .sub  { font-size: 11px; color: var(--p300); margin-top: 2px; }
@@ -60,6 +60,33 @@ body {
 .sync-dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
 .sync-dot.syncing { background: var(--warning); animation: pulse 1s infinite; }
 .sync-dot.error   { background: var(--danger); }
+
+/* ---- Menu: numbered steps + fold-away groups ---- */
+.step-no   { width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,0.18); color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.nav-count { margin-left: auto; background: #fef3c7; color: #92400e; border-radius: 20px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+.nav-group summary        { cursor: pointer; list-style: none; padding: 10px 16px 8px; }
+.nav-group summary::-webkit-details-marker { display: none; }
+.nav-group summary::after { content: '›'; float: right; font-size: 14px; line-height: 1; transition: transform 0.15s; }
+.nav-group[open] summary::after { transform: rotate(90deg); }
+.nav-group summary:hover  { color: #fff; }
+
+/* ---- Step bar (top of every workflow page) ---- */
+.step-bar { display: flex; align-items: center; gap: 2px; background: var(--w); border: 1px solid var(--border); border-radius: 14px; padding: 10px; margin-bottom: 20px; overflow-x: auto; }
+.step     { flex: 1; min-width: 92px; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 4px; border: none; border-radius: 10px; background: transparent; font-family: inherit; color: var(--text); cursor: pointer; transition: background 0.15s; }
+.step:hover:not(:disabled) { background: var(--p50); }
+.step.current  { background: var(--p600); color: #fff; }
+.step.current:hover:not(:disabled) { background: var(--p700); }
+.step:disabled { cursor: default; opacity: 0.5; }
+.step-icon  { position: relative; font-size: 19px; line-height: 1.2; }
+.step-count { position: absolute; top: -5px; left: 100%; margin-left: -2px; background: var(--warning); color: #451a03; border-radius: 20px; padding: 2px 6px; font-size: 10px; font-weight: 700; line-height: 1.2; }
+.step-label { font-size: 11px; font-weight: 600; text-align: center; }
+.step-arrow { color: var(--p300); font-size: 18px; flex-shrink: 0; }
+
+/* ---- Small clickable labels (Clients page) + fold-away lists ---- */
+.chip { display: inline-block; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--p200); background: var(--p50); color: var(--p800); font-size: 11px; font-family: inherit; }
+button.chip       { cursor: pointer; }
+button.chip:hover { background: var(--p100); }
+.fold summary { cursor: pointer; padding: 12px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 
 /* ---- Pages ---- */
 .page        { display: none; }
@@ -144,14 +171,14 @@ tr:hover td { background: #faf9ff; }
 .cal-events { font-size: 9px; color: var(--p700); margin-top: 1px; line-height: 1.3; }
 
 /* ---- Kanban ---- */
-.kanban { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.kanban { display: grid; grid-template-columns: repeat(6, minmax(155px, 1fr)); gap: 10px; overflow-x: auto; font-size: 12px; }
 .kanban-col { background: #faf9ff; border-radius: 12px; padding: 12px; border: 1px solid var(--border); }
 .kanban-col-title { font-size: 12px; font-weight: 600; color: var(--p800); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
 .kanban-count { background: var(--p200); color: var(--p800); border-radius: 20px; padding: 1px 7px; font-size: 10px; }
 .kanban-card  { background: var(--w); border-radius: 8px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--border); }
 .kanban-card-title  { font-size: 12px; font-weight: 600; color: var(--text); }
 .kanban-card-client { font-size: 11px; color: var(--muted); }
-.kanban-card-meta   { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.kanban-card-meta   { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-top: 6px; }
 
 /* ---- Team / person cards ---- */
 .person-grid   { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
@@ -236,12 +263,19 @@ tr:hover td { background: #faf9ff; }
   table    { font-size: 12px; }
   .hamburger { display: flex; }
 
+  /* Workflow lists: each row becomes a block, so the buttons are never cut off */
+  #page-reel-pool table, #page-my-tasks table, #page-founder-approval table, #page-uploads table, #page-post-cal table { min-width: 0; }
+  #page-reel-pool thead, #page-my-tasks thead, #page-founder-approval thead, #page-uploads thead, #page-post-cal thead { display: none; }
+  #page-reel-pool tr, #page-my-tasks tr, #page-founder-approval tr, #page-uploads tr, #page-post-cal tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  #page-reel-pool td, #page-my-tasks td, #page-founder-approval td, #page-uploads td, #page-post-cal td { display: block; border: none; padding: 4px 14px; }
+  #page-reel-pool td:empty, #page-my-tasks td:empty, #page-founder-approval td:empty, #page-uploads td:empty, #page-post-cal td:empty { display: none; }
+
   /* Sidebar slides in from left as a drawer */
   .sidebar {
     position: fixed; top: 0; left: 0; bottom: 0; z-index: 2000;
     transform: translateX(-100%);
     transition: transform 0.25s ease;
-    width: 240px;
+    width: 240px; height: auto;
     overflow-y: auto;
   }
   .sidebar.open { transform: translateX(0); }
