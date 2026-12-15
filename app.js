@@ -1759,8 +1759,22 @@ function renderFounderApproval() {
       <td>${avBadge(i.owner)}</td>
       <td>${fmt(i.exported)}</td>
       <td>${openLink(i.reviewLink)}</td>
-      <td>${approvalButtons(i, 'founderDecision')}</td>
+      <td><div class="btn-row" style="flex-wrap:nowrap;">${approvalButtons(i, 'founderDecision')}
+        ${currentProfile?.role === 'owner' ? `<button class="btn btn-sm" onclick="removeFromApproval('${i.table}','${i.id}')">🗑 Remove</button>` : ''}</div></td>
     </tr>`).join('') || '<tr><td colspan="5" class="empty-state">Nothing waiting for approval 🎉</td></tr>';
+}
+
+// Founder only: deletes the video, script or post day for good
+async function removeFromApproval(table, id) {
+  if (currentProfile?.role !== 'owner') { toast('Only Shanjeev can remove here.'); return; }
+  const item = getUploadItems().find(i => i.table === table && i.id === id);
+  if (!item) return;
+  if (!confirm(`Remove "${item.name}" (${item.client}) completely?\n\nIt will be deleted from every page. This cannot be undone.`)) return;
+  if (!(await dbDelete(table, id))) return;
+  if (table === 'tasks') tasks = tasks.filter(t => t.id !== id);
+  else                   posts = posts.filter(p => p.id !== id);
+  updateStageBadges();
+  renderFounderApproval();
 }
 
 async function founderDecision(table, id, approved) {
