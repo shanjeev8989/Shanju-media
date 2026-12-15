@@ -2428,12 +2428,15 @@ function renderPostCal() {
 
   // Client-approved videos: list at the top + shown on the calendar once they have a date
   renderReadyToPost(filterClient);
-  const videoDays = getUploadItems()
-    .filter(i => i.table === 'tasks' && i.schedDate && ['Posting Schedule', 'Published'].includes(i.stage) && (!filterClient || i.client === filterClient))
-    .map(i => ({ date: i.schedDate, client: `${i.stage === 'Published' ? '✓ ' : ''}${esc(i.client)} — ${esc(i.name)}` }));
+  const videos = getUploadItems()
+    .filter(i => i.table === 'tasks' && i.schedDate && ['Posting Schedule', 'Published'].includes(i.stage) && (!filterClient || i.client === filterClient));
+  const videoDays = videos.map(i => ({ date: i.schedDate, client: `${i.stage === 'Published' ? '✓ ' : ''}${esc(i.client)} — ${esc(i.name)}` }));
   buildCal('post', postCalMonth, [...filtered, ...videoDays], () => 'post');
-  document.getElementById('post-list').innerHTML = filtered.length
-    ? filtered.sort((a, b) => new Date(a.date) - new Date(b.date)).map(p => `
+
+  // Posting Schedule: only the month shown on the calendar — post days and approved reels together
+  const month = localDateStr(postCalMonth).slice(0, 7);
+  document.getElementById('post-list-title').textContent = 'Posting Schedule — ' + fmtMonth(month);
+  const postRow = p => `
         <div class="alert-row">
           <div class="adot adot-green"></div>
           <div style="flex:1;">
@@ -2445,8 +2448,21 @@ function renderPostCal() {
           </div>
           <button class="btn btn-sm btn-primary" style="font-size:11px;" onclick="openEditPost('${p.id}')">Edit</button>
           <button class="btn btn-sm btn-danger" onclick="deletePost('${p.id}')">✕</button>
-        </div>`).join('')
-    : '<div class="empty-state">No posts scheduled.</div>';
+        </div>`;
+  const videoRow = i => `
+        <div class="alert-row" style="align-items:center;">
+          <div class="adot adot-purple"></div>
+          <div style="flex:1;">
+            <div style="font-size:13px;font-weight:600;">${esc(i.client)} — ${esc(i.name)}</div>
+            <div style="font-size:12px;color:var(--muted);">${fmt(i.schedDate)}${i.owner ? ' · ' + esc(i.owner) : ''}</div>
+          </div>
+          <span class="pill ${i.stage === 'Published' ? 'pill-success' : 'pill-info'}">${i.stage === 'Published' ? 'Published' : 'Scheduled'}</span>
+        </div>`;
+  document.getElementById('post-list').innerHTML = [
+    ...filtered.map(p => ({ day: p.date || '', html: postRow(p) })),
+    ...videos.map(i => ({ day: i.schedDate, html: videoRow(i) })),
+  ].filter(x => inMonth(x.day, month)).sort((a, b) => a.day.localeCompare(b.day)).map(x => x.html).join('')
+    || `<div class="empty-state">Nothing scheduled for ${fmtMonth(month)}.</div>`;
 }
 
 function prevMonth(t) {
