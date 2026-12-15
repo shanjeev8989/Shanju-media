@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css?v=40">
+  <link rel="stylesheet" href="styles.css?v=41">
 </head>
 <body>
 
@@ -179,6 +179,12 @@
         <div class="card-body" id="do-next-body"></div>
       </div>
 
+      <!-- What each person is doing today (founder + managers) -->
+      <div class="card" id="today-work-card" style="display:none;">
+        <div class="card-header"><span class="card-title">👥 What everyone is doing today</span><span class="pill pill-neutral" id="today-work-count"></span></div>
+        <div class="card-body"><div class="kanban people" id="today-work-body"></div></div>
+      </div>
+
       <!-- Pending approvals — only visible to Shanju when there are pending users -->
       <div class="card" id="pending-approvals-card" style="display:none;border:2px solid var(--warning);">
         <div class="card-header">
@@ -243,14 +249,7 @@
 
       <!-- Founder Today Overview (owner only) -->
       <div id="founder-today-section" style="display:none;">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
-          <div class="card" style="margin:0;">
-            <div class="card-header" style="background:var(--p50);">
-              <span class="card-title" style="color:var(--p700);">✏ Editor Tasks Today</span>
-              <span id="dash-editor-tasks-count" class="pill pill-neutral"></span>
-            </div>
-            <div class="card-body" style="padding:0;" id="dash-editor-tasks"></div>
-          </div>
+        <div style="margin-bottom:16px;">
           <div class="card" style="margin:0;">
             <div class="card-header" style="background:#f0fdf4;">
               <span class="card-title" style="color:#15803d;">🚀 Today's Posts</span>
@@ -383,6 +382,10 @@
         <div>
           <div class="page-title">✂️ Editing — pending by person</div>
           <div class="page-sub">What each person still has to finish. Finished videos go to Shanjeev → then the client</div>
+        </div>
+        <div class="btn-row">
+          <select class="filter-sel" id="ed-brand" onchange="renderPendingByPerson()"></select>
+          <select class="filter-sel" id="ed-person" onchange="renderPendingByPerson()"></select>
         </div>
       </div>
       <div class="board-title">🎬 Editors</div>
@@ -1399,7 +1402,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=40"></script>
+<script src="app.js?v=42"></script>
 
 </body>
 </html>

@@ -99,6 +99,16 @@ button.chip:hover { background: var(--p100); }
 .reel-row input, .reel-row select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; font-family: inherit; background: var(--w); color: var(--text); }
 .reel-head      { font-size: 12px; font-weight: 500; color: var(--p800); margin-bottom: 4px; }
 
+/* ---- Search boxes, status box, morning reel picker, today's plan ---- */
+.filter-sel { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; font-family: inherit; background: var(--w); color: var(--text); cursor: pointer; }
+.status-sel { font-size: 12px; font-family: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--w); color: var(--text); cursor: pointer; max-width: 100%; }
+.pick-list  { border: 1px solid var(--border); border-radius: 10px; }
+.pick-row   { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.pick-row:last-child { border-bottom: none; }
+.plan-head  { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin: 10px 0 4px; }
+.plan-line  { display: flex; gap: 6px; font-size: 12px; padding: 2px 0; }
+.plan-line.done span { color: var(--muted); text-decoration: line-through; }
+
 /* ---- Pages ---- */
 .page        { display: none; }
 .page.active { display: block; }

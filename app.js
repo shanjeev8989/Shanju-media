@@ -122,10 +122,10 @@ async function loadAll(silent = false) {
       // tables not created yet — silently skip
     }
 
-    // Daily updates — last 7 days
+    // Daily updates — last 31 days (the Performance page looks back 30 days)
     try {
-      const sevenAgo = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
-      const { data: du, error: duErr } = await sb.from('daily_updates').select('*').gte('update_date', sevenAgo);
+      const monthAgo = new Date(Date.now() - 31 * 86400000).toISOString().split('T')[0];
+      const { data: du, error: duErr } = await sb.from('daily_updates').select('*').gte('update_date', monthAgo);
       if (!duErr) dailyUpdates = du || [];
     } catch (e3) {
       dailyUpdates = [];
@@ -345,6 +345,10 @@ function renderWorkflow() {
   myItem.querySelector('.nav-count').style.display = mine ? '' : 'none';
 
   const todo = steps.filter(s => s.n && canAct(s.page));
+  const myDay = todayPlan(currentUser);
+  if (currentProfile && currentProfile.role !== 'owner' && !myDay?.morning_done) {
+    todo.unshift({ icon: '📝', page: 'daily-update', button: 'Start', n: 1, todo: () => "Mark attendance and pick today's reels" });
+  }
   if (mine) todo.unshift({ icon: '📌', page: 'my-tasks', button: 'Start', n: mine, todo: n => `${n} pending task${n > 1 ? 's' : ''} assigned to ${isManager() ? esc(currentUser) : 'you'}` });
   document.getElementById('do-next-body').innerHTML = todo.map(s => `
     <div class="alert-row" style="align-items:center;">
@@ -776,54 +780,15 @@ function renderDash() {
   }
   document.getElementById('dash-metrics').innerHTML = m;
 
+  renderTodayWork();
+
   // ---- Founder Today Overview ----
   const founderTodaySection = document.getElementById('founder-today-section');
   if (founderTodaySection) founderTodaySection.style.display = isOwner ? 'block' : 'none';
 
   if (isOwner) {
     const todayStr = new Date().toISOString().split('T')[0];
-    const editors  = teamProfiles.filter(p => p.role === 'editor').map(p => p.name);
-
-    // 1. Editor daily tasks from daily updates (what they planned today)
-    const editorTasksEl    = document.getElementById('dash-editor-tasks');
-    const editorTasksCount = document.getElementById('dash-editor-tasks-count');
-    const editorDailyRows  = [];
-    editors.forEach(name => {
-      const rec = dailyUpdates.find(d => d.member_name === name && d.update_date === todayStr);
-      if (!rec || !rec.morning_done) {
-        editorDailyRows.push(`
-          <div style="padding:9px 14px;border-bottom:1px solid var(--border);">
-            <div style="font-size:13px;font-weight:600;">${name}</div>
-            <div style="font-size:11px;color:var(--danger);margin-top:2px;">⚠ No morning plan submitted</div>
-          </div>`);
-        return;
-      }
-      if (rec.is_shoot_day) {
-        editorDailyRows.push(`
-          <div style="padding:9px 14px;border-bottom:1px solid var(--border);background:#f0fdf4;">
-            <div style="font-size:13px;font-weight:600;">${name}</div>
-            <div style="font-size:11px;color:#15803d;margin-top:2px;">🎬 Shoot Day — 100 pts</div>
-          </div>`);
-        return;
-      }
-      const allTasks = [...(rec.before_lunch||[]), ...(rec.after_lunch||[])];
-      const statusIcon = s => s === 'completed' ? '✅' : s === 'in_progress' ? '🔄' : s === 'not_done' ? '❌' : '⏳';
-      editorDailyRows.push(`
-        <div style="padding:9px 14px;border-bottom:1px solid var(--border);">
-          <div style="font-size:12px;font-weight:700;color:var(--p700);margin-bottom:4px;">${name}</div>
-          ${allTasks.map(t => `<div style="font-size:12px;padding:2px 0;display:flex;gap:6px;align-items:center;">
-            <span>${statusIcon(t.status)}</span>
-            <span style="flex:1;color:${t.status==='completed'?'var(--muted)':'inherit'};${t.status==='completed'?'text-decoration:line-through;':''}">${t.task}</span>
-          </div>`).join('')}
-        </div>`);
-    });
-    const totalDailyTasks = editorDailyRows.length;
-    if (editorTasksCount) editorTasksCount.textContent = totalDailyTasks ? `${editors.length} editors` : '';
-    if (editorTasksEl) editorTasksEl.innerHTML = editorDailyRows.length
-      ? editorDailyRows.join('')
-      : '<div class="empty-state" style="padding:14px;">No editors found.</div>';
-
-    // 2. Today's posts — from Post Calendar, show export status
+    // Today's posts — from Post Calendar, show export status
     const todayPostsAll = posts.filter(p => p.date === todayStr);
     const todayPostsEl    = document.getElementById('dash-today-posts');
     const todayPostsCount = document.getElementById('dash-today-posts-count');
@@ -1121,7 +1086,7 @@ function renderMyTasks() {
     name:    t.name,
     type:    t.type || '—',
     date:    ddPill(t.deadline),
-    status:  editStatusPill(t, t.caption_done),
+    status:  `${editStatusPill(t, t.caption_done)}<div style="margin-top:5px;">${statusSelect(t)}</div>`,
     note:    changesAsked(t) ? changeNoteHtml(t) : t.blocker && t.blocker !== 'None'
                ? `<span style="color:var(--warning);font-size:11px;">⚠ ${t.blocker}</span>`
                : `<span style="font-size:11px;color:var(--muted);">${t.next_step || ''}</span>`,
@@ -1137,7 +1102,7 @@ function renderMyTasks() {
     name:    (p.content_type || 'Post') + ' 📅',
     type:    p.platform || '—',
     date:    ddPill(p.date),
-    status:  editStatusPill(postAsTask(p), p.caption_status === 'Caption Ready'),
+    status:  `${editStatusPill(postAsTask(p), p.caption_status === 'Caption Ready')}<div style="margin-top:5px;">${statusSelect(postAsTask(p))}</div>`,
     note:    changesAsked(p) ? changeNoteHtml(p) : `<span style="font-size:11px;color:var(--muted);">${p.notes || ''}</span>`,
     actions: nextEditButtons(postAsTask(p), p.caption_status === 'Caption Ready', 'updatePostStatus'),
   }));
@@ -1198,6 +1163,15 @@ function editStatusPill(t, captionReady) {
   return captionReady ? '<span class="pill pill-success">Caption ready</span>' : '<span class="pill pill-warning">Waiting for caption</span>';
 }
 
+// Dropdown to change the status of a reel, script or post day
+function statusSelect(t) {
+  const opts = isScript(t) ? [['Active', 'Writing'], ['Exported', 'Finished → Shanjeev']]
+    : [['Active', 'Editing'], ['Sent for Caption', 'Sent for Caption'], ['Exported', 'Finished → Shanjeev']];
+  return `<select class="status-sel" onchange="${t._isPost ? 'updatePostStatus' : 'updateTaskStatus'}('${t.id}', this.value)">
+    ${opts.map(([val, label]) => `<option value="${val}" ${val === t.status ? 'selected' : ''}>${label}</option>`).join('')}
+  </select>`;
+}
+
 // Buttons that move an edit forward. The purple one is the usual next step.
 function nextEditButtons(t, captionReady, fn) {
   const btn = (label, status, main) => `<button class="btn btn-sm ${main ? 'btn-primary' : ''}" onclick="${fn}('${t.id}','${status}')">${label}</button>`;
@@ -1218,6 +1192,7 @@ async function updateTaskStatus(id, status) {
   }
   if (await dbUpdate('tasks', id, updates)) {
     tasks = tasks.map(t => t.id === id ? { ...t, ...updates } : t);
+    await updatePlanFor(id, status !== 'Active');
     if (status === 'Exported') toast('Sent to Shanjeev for approval.');
     if (status === 'Sent for Caption') toast('Sent for caption.');
   }
@@ -1237,6 +1212,7 @@ async function updatePostStatus(id, status) {
   }
   if (await dbUpdate('posts', id, updates)) {
     posts = posts.map(p => p.id === id ? { ...p, ...updates } : p);
+    await updatePlanFor(id, status !== 'Active');
     if (status === 'Exported') toast('Sent to Shanjeev for approval.');
     if (status === 'Sent for Caption') toast('Sent for caption.');
   }
@@ -1403,7 +1379,7 @@ function taskCard(t, onBoard) {
   const status  = pending && (!onBoard || changesAsked(t)) ? editStatusPill(t, t.caption_done) : '';
   let actions = '';
   if (!t._isPost && (stage === 'To Assign' || (pending && isManager()))) actions += assignSelect(t);
-  if (mine) actions += nextEditButtons(t, t.caption_done, t._isPost ? 'updatePostStatus' : 'updateTaskStatus');
+  if (mine || (pending && isManager())) actions += statusSelect(t);
   if (stage === 'Shanjeev Approval' && currentProfile?.role === 'owner') actions += approvalButtons({ table: t._isPost ? 'posts' : 'tasks', id: t.id }, 'founderDecision');
   if (isScript(t) && t.review_link) actions += openLink(t.review_link);
   return `<div class="kanban-card">
@@ -1421,10 +1397,24 @@ function pendingItems() {
 }
 
 function renderPendingByPerson() {
-  const all = pendingItems();
+  let all = pendingItems();
+
+  // Brand + person dropdowns
+  const fill = (id, first, names) => {
+    const el = document.getElementById(id), cur = el.value;
+    el.innerHTML = `<option value="">${first}</option>` + names.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    return el.value;
+  };
+  const unique = list => [...new Set(list.map(n => (n || '').trim()).filter(Boolean))].sort();
+  const brand  = fill('ed-brand',  'All brands', unique(all.map(t => t.client)));
+  const person = fill('ed-person', 'All people', unique([...peopleFor('editor'), ...peopleFor('content'), ...all.map(t => t.owner)]));
+  if (brand)  all = all.filter(t => sameName(t.client, brand));
+  if (person) all = all.filter(t => sameName(t.owner, person));
+
   const draw = (boardId, names, items) => {
     // Also show anyone else who has been given something
-    const people = [...names];
+    // (when searching, only people with a match are shown)
+    const people = person ? names.filter(n => sameName(n, person)) : brand ? [] : [...names];
     items.forEach(t => { if (!people.some(n => sameName(n, t.owner))) people.push(t.owner); });
     document.getElementById(boardId).innerHTML = people.map(name => {
       const list = items.filter(t => sameName(t.owner, name)).sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
@@ -1434,7 +1424,7 @@ function renderPendingByPerson() {
         ${late ? `<div style="margin-bottom:8px;"><span class="pill pill-danger">${late} overdue</span></div>` : ''}
         ${list.map(t => taskCard(t, false)).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0;">Nothing pending 🎉</div>'}
       </div>`;
-    }).join('') || '<div class="empty-state">Nobody here yet.</div>';
+    }).join('') || `<div class="empty-state">${brand || person ? 'Nothing pending for this search.' : 'Nobody here yet.'}</div>`;
   };
   draw('pending-editors', peopleFor('editor'),  all.filter(t => !isScript(t)));
   draw('pending-writers', peopleFor('content'), all.filter(isScript));
@@ -1457,7 +1447,8 @@ async function assignTask(id, name) {
   const t = tasks.find(x => x.id === id);
   if (!t || !name) return;
   if (t.owner) { // already with someone: move it to another person
-    if (await saveVideo('tasks', id, { owner: name })) toast(`Moved to ${name}.`);
+    const from = t.owner;
+    if (await saveVideo('tasks', id, { owner: name })) { await removeFromPlan(from, id); toast(`Moved to ${name}.`); }
     return;
   }
   _markLocalWrite();
@@ -3550,13 +3541,125 @@ function fpDealStage(i, stage) { const a=FP.get('deals'); a[i].stage=stage; FP.s
 function fpDealDel(i)          { const a=FP.get('deals'); a.splice(i,1); FP.set('deals',a); renderFounderPanel(); }
 
 
+// ---- 17b. TODAY'S REEL PLAN ----
+// In the morning each person picks which reels to finish before and after lunch.
+// A picked reel is saved in their daily update with the reel's id (task_id), so it
+// ticks itself off when the reel is sent for caption or finished.
+
+function todayPlan(name) {
+  const todayStr = new Date().toISOString().split('T')[0];
+  return dailyUpdates.find(d => d.member_name === name && d.update_date === todayStr);
+}
+
+function planIcon(status) {
+  return status === 'completed' ? '✅' : status === 'in_progress' ? '🔄' : status === 'not_done' ? '❌' : '⏳';
+}
+
+// The plan as it is on screen now (keeps dropdowns not saved yet)
+function readPlanStatus(list, section) {
+  return (list || []).map((t, i) => ({
+    ...t,
+    status: document.getElementById(`eod-status-${section}-${i}`)?.value || t.status || '',
+    reason: document.getElementById(`eod-reason-${section}-${i}`)?.value || t.reason || '',
+  }));
+}
+
+async function savePlan(rec, before, after, extra = {}) {
+  const updates = { before_lunch: before, after_lunch: after, ...extra };
+  if (!(await dbUpdate('daily_updates', rec.id, updates))) return false;
+  dailyUpdates = dailyUpdates.map(d => d.id === rec.id ? { ...d, ...updates } : d);
+  return true;
+}
+
+// A reel changed status: tick it (or un-tick it) in its editor's plan for today
+async function updatePlanFor(id, finished) {
+  const work = tasks.find(t => t.id === id) || posts.find(p => p.id === id);
+  const name = work?.owner || work?.assigned_editor;
+  const rec = todayPlan(teamProfiles.find(p => sameName(p.name, name))?.name || name);
+  if (!rec || ![...(rec.before_lunch || []), ...(rec.after_lunch || [])].some(t => t.task_id === id)) return;
+  const onScreen = document.getElementById('page-daily-update').classList.contains('active') && rec.member_name === currentUser;
+  const change = (list, section) => (onScreen ? readPlanStatus(list, section) : list || []).map(t => {
+    if (t.task_id !== id) return t;
+    if (finished) return { ...t, status: 'completed', reason: '', done_at: t.done_at || new Date().toISOString() };
+    return { ...t, status: '', done_at: null };
+  });
+  const before = change(rec.before_lunch, 'before'), after = change(rec.after_lunch, 'after');
+  await savePlan(rec, before, after, sectionDoneStamps(rec, before, after));
+}
+
+// A reel was given to someone else: take it out of the first person's plan for today
+async function removeFromPlan(name, id) {
+  const rec = todayPlan(teamProfiles.find(p => sameName(p.name, name))?.name || name);
+  const has = list => (list || []).some(t => t.task_id === id && t.status !== 'completed');
+  if (!rec || (!has(rec.before_lunch) && !has(rec.after_lunch))) return;
+  const keep = list => (list || []).filter(t => t.task_id !== id || t.status === 'completed');
+  await savePlan(rec, keep(rec.before_lunch), keep(rec.after_lunch));
+}
+
+// How did one planned reel go? ontime / late / missed, or open if there is still time
+function planResult(item, section, day) {
+  const due = section === 'before' ? BEFORE_LUNCH_DUE : AFTER_LUNCH_DUE;
+  if (item.status === 'completed') {
+    if (!item.done_at) return 'ontime';
+    const d = new Date(item.done_at);
+    return localDateStr(d) === day && d.getHours() * 60 + d.getMinutes() > due ? 'late' : 'ontime';
+  }
+  return day === localDateStr() && minutesNow() <= due ? 'open' : 'missed';
+}
+
+// Every reel in one day's plan, with its result
+function plannedReels(rec) {
+  if (!rec || !rec.morning_done || rec.is_shoot_day) return [];
+  return [['before', rec.before_lunch], ['after', rec.after_lunch]].flatMap(([section, list]) =>
+    (list || []).filter(t => t.task_id).map(t => ({ section, result: planResult(t, section, rec.update_date) })));
+}
+
+// On time = full marks, late = half, not finished = nothing
+function reelPoints(list) {
+  return list.reduce((sum, r) => sum + (r.result === 'ontime' ? 1 : r.result === 'late' ? 0.5 : 0), 0);
+}
+
+function perfCategory(score) {
+  return score >= 90 ? { label: 'Elite', pill: 'pill-success' } : score >= 75 ? { label: 'Good', pill: 'pill-purple' }
+    : score >= 60 ? { label: 'Average', pill: 'pill-warning' } : { label: 'Poor', pill: 'pill-danger' };
+}
+
+// Dashboard card for the founder and managers: what each person is doing today
+function renderTodayWork() {
+  const card = document.getElementById('today-work-card');
+  card.style.display = isManager() ? 'block' : 'none';
+  if (!isManager()) return;
+  // Editors and writers, plus anyone else who filed a plan today
+  const people = teamProfiles.filter(p => p.role !== 'owner' && (['editor', 'content'].includes(p.role) || todayPlan(p.name)?.morning_done)).map(p => p.name);
+  const filed  = people.filter(n => todayPlan(n)?.morning_done).length;
+  document.getElementById('today-work-count').textContent = `${filed}/${people.length} plans in`;
+  const list = (title, items, late) => `
+    <div class="plan-head" style="${late ? 'color:var(--danger);' : ''}">${title}${late ? ' · overdue' : ''}</div>
+    ${(items || []).map(t => `<div class="plan-line ${t.status === 'completed' ? 'done' : ''}">${planIcon(t.status)}<span>${esc(t.task)}${t.reason ? ` <i>— ${esc(t.reason)}</i>` : ''}</span></div>`).join('') || '<div class="plan-line" style="color:var(--muted);">Nothing planned</div>'}`;
+  document.getElementById('today-work-body').innerHTML = people.map(name => {
+    const rec = todayPlan(name), late = overdueUpdates(rec);
+    const all = rec ? [...(rec.before_lunch || []), ...(rec.after_lunch || [])] : [];
+    const count = !rec?.morning_done ? '' : rec.is_shoot_day ? '' : `<span class="kanban-count">${all.filter(t => t.status === 'completed').length}/${all.length} done</span>`;
+    const body = !rec?.morning_done
+      ? `<span class="pill pill-danger">No plan yet</span><div class="plan-line" style="color:var(--muted);">${pendingItems().filter(t => sameName(t.owner, name)).length} pending</div>`
+      : rec.is_shoot_day ? '<span class="pill pill-success">🎬 Shoot day</span>'
+      : checkInPill(rec.checked_in_at) + list('Before lunch', rec.before_lunch, late.before) + list('After lunch', rec.after_lunch, late.after);
+    return `<div class="kanban-col"><div class="kanban-col-title">${avBadge(name)}${count}</div>${body}</div>`;
+  }).join('') || '<div class="empty-state">No team members yet.</div>';
+}
+
+
 // ---- 18. PERFORMANCE TRACKING (owner only) ----
 
-// Scoring: each reel = 30pts total (15 sent for caption + 15 exported)
-// Max 3 reels = 90pts + 10pts daily update = 100 max
+// Days with reels picked in the morning plan:
+//   10 pts for the plan + 90 pts shared between the picked reels (on time = full, late = half, not finished = 0)
+// Days without picked reels (older days) keep the earlier rule:
+//   each reel = 30pts (15 sent for caption + 15 exported), max 3 reels = 90pts + 10pts daily update
 function calcDayScore(name, dayStr) {
   // Shoot day = automatic 100 points
   if (dailyUpdates.some(d => d.member_name === name && d.update_date === dayStr && d.is_shoot_day)) return 100;
+  const reels = plannedReels(dailyUpdates.find(d => d.member_name === name && d.update_date === dayStr));
+  if (reels.length) return Math.round(10 + 90 * reelPoints(reels) / reels.length);
   const mLow    = name.trim().toLowerCase();
   const exported = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Exported' && expDate(t).startsWith(dayStr)).length
                  + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(dayStr)).length;
@@ -3656,7 +3759,7 @@ function renderPerformance() {
           <div style="width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;background:${memberBg(s.name)};color:${memberFg(s.name)};">${memberEmoji(s.name)}</div>
           <div>
             <div style="font-weight:700;font-size:14px;">${s.name}</div>
-            <div style="font-size:11px;color:${s.labelColor};font-weight:700;">${s.label}</div>
+            <div style="font-size:11px;color:${s.labelColor};font-weight:700;">Today: ${s.label}</div>
           </div>
           ${s.flags.length ? `<div style="margin-left:auto;">${flagBadges(s.flags)}</div>` : ''}
         </div>
@@ -3698,12 +3801,14 @@ function renderPerformance() {
       <div class="card-body" style="padding:14px 16px;">
         <div style="display:flex;flex-wrap:wrap;gap:24px;">
           <div>
-            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:8px;">Per Reel (30 pts total)</div>
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              <div style="display:flex;align-items:center;gap:10px;font-size:13px;"><span style="display:inline-block;width:36px;text-align:right;font-weight:800;color:var(--warning);">+15</span> Sent for Caption <span style="font-size:11px;color:var(--muted);">(half)</span></div>
-              <div style="display:flex;align-items:center;gap:10px;font-size:13px;"><span style="display:inline-block;width:36px;text-align:right;font-weight:800;color:var(--success);">+15</span> Exported <span style="font-size:11px;color:var(--muted);">(remaining half)</span></div>
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:8px;">Reels picked in the morning (90 pts)</div>
+            <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;">
+              <div><strong style="color:var(--success);">Full</strong> — finished on time (2:30 PM / 6:00 PM)</div>
+              <div><strong style="color:var(--warning);">Half</strong> — finished late</div>
+              <div><strong style="color:var(--danger);">Zero</strong> — not finished that day</div>
               <div style="margin-top:4px;padding:8px 10px;background:var(--bg);border-radius:6px;font-size:12px;color:var(--muted);">
-                3 reels × 30 pts = <strong style="color:var(--p700);">90 pts</strong>
+                The 90 pts are shared equally between the picked reels.<br>Editors must pick at least ${MIN_REELS_PER_DAY} a day (or all they have, if fewer).<br>Finished = sent for caption or sent to Shanjeev.<br>
+                Days with no reels picked: 30 pts per reel done, as before.
               </div>
             </div>
           </div>
@@ -3738,7 +3843,36 @@ function renderPerformance() {
       </div>
     </div>`;
 
+  // Reels picked vs finished, with each person's category
+  const planRows = members.map(name => {
+    const reels = dailyUpdates.filter(d => d.member_name === name).flatMap(plannedReels).filter(r => r.result !== 'open');
+    const count = result => reels.filter(r => r.result === result).length;
+    const pct   = list => list.length ? Math.round(100 * reelPoints(list) / list.length) : null;
+    const show  = n => n === null ? '—' : n + '%';
+    const score = pct(reels), cat = score === null ? null : perfCategory(score);
+    return { score, html: `<tr>
+      <td style="font-weight:600;">${avBadge(name)}</td>
+      <td>${cat ? `<span class="pill ${cat.pill}">${cat.label}</span>` : '<span class="pill pill-neutral">No plans yet</span>'}</td>
+      <td style="font-weight:800;font-size:15px;">${show(score)}</td>
+      <td>${reels.length}</td>
+      <td style="color:var(--success);font-weight:700;">${count('ontime')}</td>
+      <td style="color:var(--warning);font-weight:700;">${count('late')}</td>
+      <td style="color:var(--danger);font-weight:700;">${count('missed')}</td>
+      <td>${show(pct(reels.filter(r => r.section === 'before')))}</td>
+      <td>${show(pct(reels.filter(r => r.section === 'after')))}</td>
+    </tr>` };
+  }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1)).map(r => r.html).join('');
+  const planCard = `
+    <div class="card" style="margin-bottom:16px;">
+      <div class="card-header"><span class="card-title">🎯 Category — reels picked vs finished (last 30 days)</span></div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Editor</th><th>Category</th><th>Score</th><th>Reels Picked</th><th>On Time</th><th>Late</th><th>Not Finished</th><th>Before Lunch</th><th>After Lunch</th></tr></thead>
+        <tbody>${planRows}</tbody>
+      </table></div>
+    </div>`;
+
   document.getElementById('performance-body').innerHTML = `
+    ${planCard}
     <div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:20px;">${cards}</div>
     ${howPoints}
     <div class="card" style="margin-bottom:16px;">
@@ -3746,7 +3880,7 @@ function renderPerformance() {
       <div class="card-body" style="padding:0;overflow-x:auto;">
         <table class="tbl">
           <thead><tr>
-            <th>Member</th><th>Today</th><th>Week Avg</th><th>Month Avg</th><th>Improvement</th><th>Exported (Month)</th><th>Status</th>
+            <th>Member</th><th>Today</th><th>Week Avg</th><th>Month Avg</th><th>Improvement</th><th>Exported (Month)</th><th>Today's Status</th>
           </tr></thead>
           <tbody>${tableRows}</tbody>
         </table>
@@ -3831,6 +3965,67 @@ function showPerfDetail(name) {
 
 let _duEditMode = false;
 
+// Fewest reels an editor must pick each morning (change this number to change the rule)
+const MIN_REELS_PER_DAY = 3;
+
+// How many this person must pick: 3 reels, or all they have if fewer than 3.
+// Reels waiting for a caption don't count, and reels already finished today do.
+// Writers only need to pick one script.
+function reelTarget(doneReels) {
+  const free   = myPendingItems().filter(t => t.status !== 'Sent for Caption' || t.caption_done);
+  const videos = free.filter(t => !isScript(t)).length;
+  return videos ? Math.min(MIN_REELS_PER_DAY, videos + doneReels) : free.length && !doneReels ? 1 : 0;
+}
+
+// Morning form: choose when to finish each pending reel
+function reelPickerHtml(todayRec, yesterRec) {
+  const inList = (list, id) => (list || []).some(t => t.task_id === id);
+  const planned = [...(todayRec?.before_lunch || []), ...(todayRec?.after_lunch || [])].filter(t => t.task_id);
+  const doneIds = planned.filter(t => t.status === 'completed').map(t => t.task_id);
+  const items = myPendingItems().filter(t => !doneIds.includes(t.id))
+    .sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+  const rows = items.map(t => {
+    const when = inList(todayRec?.before_lunch, t.id) ? 'before' : inList(todayRec?.after_lunch, t.id) ? 'after' : '';
+    const fromYesterday = inList(yesterRec?.before_lunch, t.id) || inList(yesterRec?.after_lunch, t.id);
+    return `<div class="pick-row">
+      <div style="flex:1;min-width:150px;">
+        <div style="font-size:13px;font-weight:600;">${esc(t.name)}</div>
+        <div style="font-size:11px;color:var(--muted);">${esc(t.client)}${fromYesterday ? ' · <strong style="color:var(--warning);">not finished yesterday</strong>' : ''}</div>
+      </div>
+      <div>${editStatusPill(t, t.caption_done)}</div>
+      <div style="min-width:70px;">${ddPill(t.deadline)}</div>
+      <select class="du-reel assign-sel" data-id="${t.id}" data-waiting="${t.status === 'Sent for Caption' && !t.caption_done ? 1 : ''}">
+        <option value="">Not today</option>
+        <option value="before" ${when === 'before' ? 'selected' : ''}>Before lunch</option>
+        <option value="after" ${when === 'after' ? 'selected' : ''}>After lunch</option>
+      </select>
+    </div>`;
+  }).join('');
+  return `<div class="fg">
+    <label>🎬 Which reels will you finish today?${reelTarget(doneIds.length) ? ` <span style="color:var(--danger);">Pick at least ${reelTarget(doneIds.length)}</span>` : ''}</label>
+    <div class="pick-list">${rows || '<div class="empty-state" style="padding:14px;">No reels assigned to you right now. Add your other work below.</div>'}</div>
+    ${doneIds.length ? `<div style="font-size:12px;color:var(--success);font-weight:600;margin-top:4px;">✅ ${doneIds.length} already finished today</div>` : ''}
+  </div>`;
+}
+
+// Reads the morning form. Anything already in today's plan keeps its status.
+function readMorningForm() {
+  const rec = todayPlan(currentUser);
+  const old = [...(rec?.before_lunch || []), ...(rec?.after_lunch || [])];
+  const work = myPendingItems();
+  const section = (when, boxId, oldList) => {
+    const doneReels = (oldList || []).filter(t => t.task_id && t.status === 'completed');
+    const reels = [...document.querySelectorAll('.du-reel')].filter(el => el.value === when).map(el => {
+      const t = work.find(x => x.id === el.dataset.id);
+      return old.find(x => x.task_id === el.dataset.id) || { task: t ? `${t.client} — ${t.name}` : 'Reel', task_id: el.dataset.id, status: '', reason: '' };
+    });
+    const other = (document.getElementById(boxId)?.value || '').split('\n').map(x => x.trim()).filter(Boolean)
+      .map(task => old.find(x => !x.task_id && x.task === task) || { task, status: '', reason: '' });
+    return [...doneReels, ...reels, ...other];
+  };
+  return { before: section('before', 'du-before', rec?.before_lunch), after: section('after', 'du-after', rec?.after_lunch) };
+}
+
 function renderDailyUpdate() {
   const todayStr  = new Date().toISOString().split('T')[0];
   const yesterStr = new Date(Date.now() - 86400000).toISOString().split('T')[0];
@@ -3848,7 +4043,7 @@ function renderDailyUpdate() {
   const carryovers = [];
   if (yesterRec) {
     [...(yesterRec.before_lunch||[]), ...(yesterRec.after_lunch||[])].forEach(t => {
-      if (t.status !== 'completed') carryovers.push(t.task);
+      if (t.status !== 'completed' && !t.task_id) carryovers.push(t.task); // unfinished reels are in the reel list anyway
     });
   }
 
@@ -3863,8 +4058,8 @@ function renderDailyUpdate() {
       </div>` : '';
 
     // Pre-fill from existing submitted record (edit mode), draft in DB, or localStorage
-    const draftBefore = todayRec?.before_lunch?.map(t=>t.task).join('\n') || localStorage.getItem(`du-draft-before-${currentUser}-${todayStr}`) || '';
-    const draftAfter  = todayRec?.after_lunch?.map(t=>t.task).join('\n')  || localStorage.getItem(`du-draft-after-${currentUser}-${todayStr}`)  || '';
+    const draftBefore = todayRec?.before_lunch?.filter(t=>!t.task_id).map(t=>t.task).join('\n') || localStorage.getItem(`du-draft-before-${currentUser}-${todayStr}`) || '';
+    const draftAfter  = todayRec?.after_lunch?.filter(t=>!t.task_id).map(t=>t.task).join('\n')  || localStorage.getItem(`du-draft-after-${currentUser}-${todayStr}`)  || '';
     const hasDraft    = !!(draftBefore || draftAfter);
 
     html = `
@@ -3883,14 +4078,15 @@ function renderDailyUpdate() {
             </select>
           </div>
           <div id="du-task-section">
+            ${reelPickerHtml(todayRec, yesterRec)}
             <div class="form-grid">
               <div class="fg">
-                <label>Before Lunch — Tasks</label>
-                <textarea id="du-before" rows="5" placeholder="One task per line&#10;e.g. Edit Ramraj reel&#10;QC Gowtham footage&#10;Upload YouTube Short" style="font-size:13px;">${draftBefore}</textarea>
+                <label>Before Lunch — Other Work</label>
+                <textarea id="du-before" rows="5" placeholder="Anything that isn't in the list above&#10;One task per line" style="font-size:13px;">${draftBefore}</textarea>
               </div>
               <div class="fg">
-                <label>After Lunch — Tasks</label>
-                <textarea id="du-after" rows="5" placeholder="One task per line&#10;e.g. Caption 3 posts&#10;Export final video&#10;Send for QC" style="font-size:13px;">${draftAfter}</textarea>
+                <label>After Lunch — Other Work</label>
+                <textarea id="du-after" rows="5" placeholder="Anything that isn't in the list above&#10;One task per line" style="font-size:13px;">${draftAfter}</textarea>
               </div>
             </div>
           </div>
@@ -3929,14 +4125,23 @@ function renderDailyUpdate() {
     const eodDoneTotal = before.length + after.length;
 
     const taskRow = (t, section, idx) => {
+      // A picked reel: finished ones are ticked, others can be moved on from here
+      const work = t.task_id && myPendingItems().find(x => x.id === t.task_id);
+      if (t.task_id && t.status === 'completed') {
+        return `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;">
+          <div style="flex:1;font-size:13px;font-weight:500;">🎬 ${esc(t.task)}</div>
+          <span class="pill pill-success">✅ Finished${t.done_at ? ' ' + fmtTime(t.done_at) : ''}</span>
+        </div>`;
+      }
       const showReason = t.status === 'not_done' || t.status === 'in_progress';
       return `<div style="padding:8px 0;border-bottom:1px solid var(--border);">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <div style="flex:1;font-size:13px;font-weight:500;min-width:120px;">${t.task}</div>
+          <div style="flex:1;font-size:13px;font-weight:500;min-width:120px;">${t.task_id ? '🎬 ' : ''}${esc(t.task)}</div>
+          ${work ? nextEditButtons(work, work.caption_done, work._isPost ? 'updatePostStatus' : 'updateTaskStatus') : ''}
           <select id="eod-status-${section}-${idx}" onchange="onEodStatusChange('${section}',${idx})"
             style="font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);">
             <option value="">— Status —</option>
-            <option value="completed"  ${t.status==='completed' ?'selected':''}>✅ Completed</option>
+            ${work ? '' : `<option value="completed"  ${t.status==='completed' ?'selected':''}>✅ Completed</option>`}
             <option value="in_progress"${t.status==='in_progress'?'selected':''}>🔄 In Progress</option>
             <option value="not_done"   ${t.status==='not_done'  ?'selected':''}>❌ Not Done</option>
           </select>
@@ -4143,8 +4348,7 @@ async function saveMorningDraft() {
   localStorage.setItem(`du-draft-after-${currentUser}-${todayStr}`,  afterVal);
 
   // Also persist to DB so it syncs across devices
-  const before = beforeVal.split('\n').map(s=>s.trim()).filter(Boolean).map(task=>({task,status:'',reason:''}));
-  const after  = afterVal.split('\n').map(s=>s.trim()).filter(Boolean).map(task=>({task,status:'',reason:''}));
+  const { before, after } = readMorningForm();
   if (before.length || after.length) {
     setSyncing(); _markLocalWrite();
     const { data, error } = await sb.from('daily_updates')
@@ -4163,11 +4367,15 @@ async function saveMorningDraft() {
 
 async function saveMorningPlan() {
   const isShoot = document.getElementById('du-day-type')?.value === 'shoot';
-  const before = isShoot ? [] : (document.getElementById('du-before')?.value || '')
-    .split('\n').map(s => s.trim()).filter(Boolean).map(task => ({ task, status:'', reason:'' }));
-  const after  = isShoot ? [] : (document.getElementById('du-after')?.value || '')
-    .split('\n').map(s => s.trim()).filter(Boolean).map(task => ({ task, status:'', reason:'' }));
+  const { before, after } = isShoot ? { before: [], after: [] } : readMorningForm();
 
+  // Enough reels picked? (picks still waiting for a caption don't count)
+  if (!isShoot) {
+    const done   = [...before, ...after].filter(t => t.task_id && t.status === 'completed').length;
+    const picked = [...document.querySelectorAll('.du-reel')].filter(el => el.value && !el.dataset.waiting).length;
+    const target = reelTarget(done);
+    if (picked + done < target) { toast(`Pick at least ${target} reel${target > 1 ? 's' : ''} for today — you have picked ${picked + done}.`); return; }
+  }
   if (!isShoot && !before.length && !after.length) { toast('Add at least one task.'); return; }
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -4196,13 +4404,8 @@ async function saveEodProgress() {
   const rec = dailyUpdates.find(d => d.member_name === currentUser && d.update_date === todayStr);
   if (!rec) return;
 
-  const collect = (tasks, section) => tasks.map((t, i) => ({
-    task:   t.task,
-    status: document.getElementById(`eod-status-${section}-${i}`)?.value || t.status || '',
-    reason: document.getElementById(`eod-reason-${section}-${i}`)?.value || t.reason || '',
-  }));
-  const before = collect(rec.before_lunch || [], 'before');
-  const after  = collect(rec.after_lunch  || [], 'after');
+  const before = readPlanStatus(rec.before_lunch, 'before');
+  const after  = readPlanStatus(rec.after_lunch, 'after');
   const stamps = sectionDoneStamps(rec, before, after);
 
   const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after, ...stamps });
@@ -4218,14 +4421,9 @@ async function saveEodUpdate() {
   const rec = dailyUpdates.find(d => d.member_name === currentUser && d.update_date === todayStr);
   if (!rec) return;
 
-  const collect = (tasks, section) => tasks.map((t, i) => ({
-    task:   t.task,
-    status: document.getElementById(`eod-status-${section}-${i}`)?.value || t.status || '',
-    reason: document.getElementById(`eod-reason-${section}-${i}`)?.value || t.reason || '',
-  }));
 
-  const before = collect(rec.before_lunch || [], 'before');
-  const after  = collect(rec.after_lunch  || [], 'after');
+  const before = readPlanStatus(rec.before_lunch, 'before');
+  const after  = readPlanStatus(rec.after_lunch, 'after');
   const stamps = sectionDoneStamps(rec, before, after);
 
   const ok = await dbUpdate('daily_updates', rec.id, { before_lunch: before, after_lunch: after, eod_done: true, ...stamps });
