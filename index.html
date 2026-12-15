@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css?v=45">
+  <link rel="stylesheet" href="styles.css?v=46">
 </head>
 <body>
 
@@ -338,17 +338,11 @@
       <div class="topbar">
         <div>
           <div class="page-title">🎬 Reels to Edit</div>
-          <div class="page-sub">Choose an editor for each reel → it moves to their pending tasks</div>
+          <div class="page-sub">Every client's reels. The founder or a manager chooses the editor → it moves to their pending tasks</div>
         </div>
+        <select id="rp-client" onchange="renderReelPool()" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;background:var(--w);color:var(--text);"></select>
       </div>
-      <div class="card" style="padding:0;">
-        <div class="tbl-wrap">
-          <table>
-            <thead><tr><th>Reel</th><th>Client</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th>Editor</th></tr></thead>
-            <tbody id="reel-pool-body"></tbody>
-          </table>
-        </div>
-      </div>
+      <div id="reel-pool-body"></div>
     </div>
 
 
@@ -1042,6 +1036,7 @@
   <div class="modal" style="max-width:640px;">
     <div class="modal-title" id="modal-reels-title">🎬 Add Reels</div>
     <input type="hidden" id="rl-shoot-id">
+    <input type="hidden" id="rl-client-id">
     <div class="fg" style="max-width:220px;"><label>Type</label>
       <select id="rl-type">
         <option>Reel</option><option>Promo Video</option><option>Talking Head Video</option><option>Ad Video</option>
@@ -1374,7 +1369,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=45"></script>
+<script src="app.js?v=46"></script>
 
 </body>
 </html>

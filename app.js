@@ -310,7 +310,7 @@ const WORKFLOW_STEPS = [
 // The dashboard only lists steps this person can do something about
 function canAct(page) {
   if (page === 'founder-approval') return currentProfile?.role === 'owner';
-  if (['clients', 'uploads', 'post-cal', 'all-tasks'].includes(page)) return isManager() || (page === 'post-cal' && canOpen(page) && currentProfile?.role === 'content');
+  if (['clients', 'reel-pool', 'uploads', 'post-cal', 'all-tasks'].includes(page)) return isManager() || (page === 'post-cal' && canOpen(page) && currentProfile?.role === 'content');
   return canOpen(page);
 }
 
@@ -1613,6 +1613,19 @@ function openAddReels(shootId) {
   if (!s) return;
   document.getElementById('modal-reels-title').textContent = `🎬 ${s.client} — reels from the shoot`;
   document.getElementById('rl-shoot-id').value = shootId;
+  document.getElementById('rl-client-id').value = '';
+  document.getElementById('rl-rows').innerHTML = '';
+  openModal('modal-reels');
+  addReelRow();
+}
+
+// Same form, opened from the Reels to Edit page: reels for a client without picking a shoot
+function openAssignReels(clientId) {
+  const c = clients.find(x => x.id === clientId);
+  if (!c || !isManager()) return;
+  document.getElementById('modal-reels-title').textContent = `🎬 ${c.name} — assign reels`;
+  document.getElementById('rl-shoot-id').value = '';
+  document.getElementById('rl-client-id').value = clientId;
   document.getElementById('rl-rows').innerHTML = '';
   openModal('modal-reels');
   addReelRow();
@@ -1631,7 +1644,7 @@ function addReelRow() {
   row.querySelector('.rl-title').focus();
 }
 
-// Marks the shoot completed and puts every reel on the "Reels to Edit" page
+// Saves the reels. If they came from a shoot, the shoot is marked completed too.
 async function saveShootReels() {
   const s = shoots.find(x => x.id === document.getElementById('rl-shoot-id').value);
   const type = document.getElementById('rl-type').value;
@@ -1640,23 +1653,24 @@ async function saveShootReels() {
     deadline: r.querySelector('.rl-deadline').value,
     owner:    r.querySelector('.rl-editor').value || null,
   })).filter(r => r.name);
-  if (!s) return;
+  const clientId = document.getElementById('rl-client-id').value;
+  if (!s && !clientId) return;
   if (!reels.length) { toast('Add at least one reel title.'); return; }
   const noDate = reels.find(r => !r.deadline);
   if (noDate) { toast(`Set a deadline for "${noDate.name}".`); return; }
-  const client = clients.find(c => c.name.trim().toLowerCase() === (s.client || '').trim().toLowerCase());
+  const client = clients.find(c => s ? sameName(c.name, s.client) : c.id === clientId);
   if (!client) { toast('Add this client on the Clients page first.'); return; }
 
   const btn = document.getElementById('rl-save-btn');
   btn.disabled = true; // stops double-clicks from adding the reels twice
   try {
-    if (s.status !== 'Completed') {
+    if (s && s.status !== 'Completed') {
       if (!(await dbUpdate('shoots', s.id, { status: 'Completed' }))) return;
       shoots = shoots.map(x => x.id === s.id ? { ...x, status: 'Completed' } : x);
     }
     _markLocalWrite();
     const { data, error } = await sb.from('tasks').insert(reels.map(r => ({
-      client: client.name, name: r.name, deadline: r.deadline, owner: r.owner, type, shoot_id: s.id,
+      client: client.name, name: r.name, deadline: r.deadline, owner: r.owner, type, shoot_id: s ? s.id : null,
       status: 'Active', priority: 'Medium', blocker: 'None', done: false,
     }))).select();
     if (error) { setSyncError(); toast('Save failed: ' + error.message); return; }
@@ -1666,7 +1680,7 @@ async function saveShootReels() {
   } finally {
     btn.disabled = false;
     updateStageBadges();
-    renderShootCal();
+    renderPage(document.querySelector('.page.active')?.id.replace('page-', ''));
   }
 }
 
@@ -1675,16 +1689,41 @@ function reelsToPick() {
   return tasks.filter(t => t.owner === null && VIDEO_TYPES.includes(t.type) && videoStage(t) === 'To Assign');
 }
 
+// Every client is listed, with the reels waiting for an editor and the ones being edited.
+// Only the founder and managers can assign here.
 function renderReelPool() {
-  const list = reelsToPick().sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-  document.getElementById('reel-pool-body').innerHTML = list.map(t => `<tr>
+  const sel = document.getElementById('rp-client'), cur = sel.value;
+  sel.innerHTML = '<option value="">All clients</option>' + clients.map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+
+  const byDeadline = (a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999');
+  const waiting = reelsToPick().sort(byDeadline), editing = editingItems().sort(byDeadline);
+  const row = t => `<tr>
       <td style="font-weight:600;">${esc(t.name)}</td>
-      <td>${esc(t.client)}</td>
       <td>${esc(t.type)}</td>
       <td>${fmt(shoots.find(s => s.id === t.shoot_id)?.date)}</td>
       <td>${ddPill(t.deadline)}</td>
-      <td>${assignSelect(t)}</td>
-    </tr>`).join('') || '<tr><td colspan="6" class="empty-state">No reels waiting. They appear here when a shoot is completed.</td></tr>';
+      <td>${t.owner ? editStatusPill(t, t.caption_done) : '<span class="pill pill-warning">To assign</span>'}</td>
+      <td>${isManager() && !t._isPost ? assignSelect(t) : t.owner ? avBadge(t.owner) : '—'}</td>
+    </tr>`;
+
+  document.getElementById('reel-pool-body').innerHTML = clients
+    .filter(c => !sel.value || c.id === sel.value)
+    .map(c => ({ c, wait: waiting.filter(t => sameName(t.client, c.name)), edit: editing.filter(t => sameName(t.client, c.name)) }))
+    .sort((x, y) => y.wait.length - x.wait.length || x.c.name.localeCompare(y.c.name))
+    .map(({ c, wait, edit }) => `<div class="card" style="padding:0;">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <span class="card-title">${esc(c.name)}</span>
+        <div class="btn-row" style="align-items:center;">
+          ${wait.length ? `<span class="pill pill-warning">${wait.length} to assign</span>` : ''}
+          ${edit.length ? `<span class="pill pill-info">${edit.length} in editing</span>` : ''}
+          ${isManager() ? `<button class="btn btn-sm btn-primary" onclick="openAssignReels('${c.id}')">+ Assign New Reel</button>` : ''}
+        </div>
+      </div>
+      ${wait.length || edit.length ? `<div class="tbl-wrap"><table>
+        <thead><tr><th style="width:26%;">Reel</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th>Status</th><th>Editor</th></tr></thead>
+        <tbody>${[...wait, ...edit].map(row).join('')}</tbody></table></div>`
+      : '<div style="padding:14px 18px;font-size:13px;color:var(--muted);">No reels to edit right now.</div>'}
+    </div>`).join('') || '<div class="card"><div class="empty-state">No clients yet. Add them on the Clients page.</div></div>';
 }
 
 // Given to the wrong person? Put it back on the Reels to Edit page.
