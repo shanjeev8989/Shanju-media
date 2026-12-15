@@ -109,6 +109,12 @@ button.chip:hover { background: var(--p100); }
 .plan-line  { display: flex; gap: 6px; font-size: 12px; padding: 2px 0; }
 .plan-line.done span { color: var(--muted); text-decoration: line-through; }
 
+/* ---- Performance (step 8) ---- */
+.perf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.work-line { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 5px 0; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+@media (max-width: 700px) { .perf-grid { grid-template-columns: 1fr; } }
+
 /* ---- Pages ---- */
 .page        { display: none; }
 .page.active { display: block; }

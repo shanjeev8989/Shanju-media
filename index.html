@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css?v=41">
+  <link rel="stylesheet" href="styles.css?v=43">
 </head>
 <body>
 
@@ -115,7 +115,7 @@
       <div class="nav-item" data-page="kanban" onclick="nav('kanban')"><span class="nav-icon">🗂️</span> Kanban Board</div>
       <div class="nav-item" data-page="daily-update" onclick="nav('daily-update')"><span class="nav-icon">📝</span> Attendance</div>
 
-    <!-- Steps 1–7, filled in by renderWorkflow() in app.js -->
+    <!-- Steps 1–8, filled in by renderWorkflow() in app.js -->
     <div class="nav-section">Workflow</div>
     <div id="workflow-menu"></div>
 
@@ -134,7 +134,7 @@
       <div class="nav-item" data-page="founder-panel" onclick="nav('founder-panel')"><span class="nav-icon">⚡</span> Command Panel</div>
       <div class="nav-item" data-page="ideas" onclick="nav('ideas')"><span class="nav-icon">💡</span> Ideas</div>
       <div class="nav-item" data-page="client-followup" onclick="nav('client-followup')"><span class="nav-icon">📞</span> Client Follow-Up</div>
-      <div class="nav-item" data-page="performance" onclick="nav('performance')"><span class="nav-icon">🏆</span> Performance</div>
+      <div class="nav-item" data-page="performance" onclick="nav('performance')"><span class="nav-icon">🎯</span> Scores &amp; Flags</div>
       <div class="nav-item" data-page="members" onclick="nav('members')"><span class="nav-icon">👤</span> Team Members</div>
     </details>
     <details class="nav-group">
@@ -873,6 +873,27 @@
     </div>
 
     <!-- =====================================================
+         DAILY PERFORMANCE PAGE (step 8) — what each editor did today / this month
+         ===================================================== -->
+    <div class="page" id="page-daily-perf">
+      <div class="topbar">
+        <div>
+          <div class="page-title">🏆 Performance</div>
+          <div class="page-sub">What each editor did in a day or a month</div>
+        </div>
+        <div class="btn-row" style="align-items:center;">
+          <button class="btn btn-sm" id="dp-day" onclick="perfDay='';setPerfView('day')">Today</button>
+          <button class="btn btn-sm" id="dp-month" onclick="perfMonth='';setPerfView('month')">Month</button>
+          <button class="btn btn-sm" onclick="movePerf(-1)">&#9664;</button>
+          <span id="dp-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center;"></span>
+          <button class="btn btn-sm" id="dp-next" onclick="movePerf(1)">&#9654;</button>
+        </div>
+      </div>
+      <div id="daily-perf-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+    </div>
+
+
+    <!-- =====================================================
          PERFORMANCE PAGE (founder only)
          ===================================================== -->
     <div class="page" id="page-performance">
@@ -1402,7 +1423,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=42"></script>
+<script src="app.js?v=43"></script>
 
 </body>
 </html>

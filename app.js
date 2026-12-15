@@ -180,6 +180,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'client-audit')    renderClientAudit();
       if (silentActivePage === 'ideas')     renderIdeas();
       if (['reel-pool','founder-approval','my-tasks','shoot-cal','post-cal','clients','all-tasks','kanban'].includes(silentActivePage)) renderPage(silentActivePage);
+      if (silentActivePage === 'daily-perf' && perfView === 'day') renderDailyPerf();
     }
   } catch (e) {
     setSyncError();
@@ -302,6 +303,8 @@ const WORKFLOW_STEPS = [
     count: () => getUploadItems().filter(i => i.stage === 'Client Approval').length },
   { page: 'post-cal',         icon: '📅', label: 'Post Calendar',     button: 'Open',      todo: n => `${n} approved video${n > 1 ? 's' : ''} to schedule or publish`,
     count: () => getUploadItems().filter(i => i.stage === 'Posting Schedule').length },
+  { page: 'daily-perf',       icon: '🏆', label: 'Performance',       button: 'Open',      todo: () => '',
+    count: () => 0 }, // a report, so nothing ever waits here
 ];
 
 // The dashboard only lists steps this person can do something about
@@ -409,6 +412,7 @@ function renderPage(id) {
   else if (id === 'daily-update')    renderDailyUpdate();
   else if (id === 'team-daily')      renderTeamDaily();
   else if (id === 'performance')     renderPerformance();
+  else if (id === 'daily-perf')      renderDailyPerf();
   else if (id === 'founder-panel')   renderFounderPanel();
   else if (id === 'members')         renderMembers();
   else if (id === 'ideas')           renderIdeas();
@@ -3646,6 +3650,143 @@ function renderTodayWork() {
       : checkInPill(rec.checked_in_at) + list('Before lunch', rec.before_lunch, late.before) + list('After lunch', rec.after_lunch, late.after);
     return `<div class="kanban-col"><div class="kanban-col-title">${avBadge(name)}${count}</div>${body}</div>`;
   }).join('') || '<div class="empty-state">No team members yet.</div>';
+}
+
+
+// ---- 17c. DAILY PERFORMANCE (step 8) — what each editor did in a day or a month ----
+// Owner and managers see every editor. An editor sees only their own work.
+let perfView  = 'day'; // 'day' or 'month'
+let perfDay   = '';    // YYYY-MM-DD, empty = today
+let perfMonth = '';    // YYYY-MM, empty = this month
+
+function setPerfView(view) { perfView = view; renderDailyPerf(); }
+function movePerf(step) {
+  if (perfView === 'day') {
+    const [y, m, d] = (perfDay || localDateStr()).split('-').map(Number);
+    perfDay = localDateStr(new Date(y, m - 1, d + step));
+  } else {
+    const [y, m] = (perfMonth || localDateStr().slice(0, 7)).split('-').map(Number);
+    perfMonth = localDateStr(new Date(y, m - 1 + step, 1)).slice(0, 7);
+  }
+  renderDailyPerf();
+}
+
+// Everything one person did on one day: the reels they picked + any others they finished
+function dayWork(name, day, rec) {
+  const picked = !rec?.morning_done || rec.is_shoot_day ? [] : [['before', rec.before_lunch], ['after', rec.after_lunch]].flatMap(([section, list]) =>
+    (list || []).map(t => ({ id: t.task_id, name: t.task, section, time: t.done_at, reason: t.reason, status: t.status, result: t.task_id ? planResult(t, section, day) : 'other' })));
+  const extra = [...tasks, ...archivedTasks, ...posts.map(postAsTask)]
+    .filter(t => sameName(t.owner, name) && ['Sent for Caption', 'Exported'].includes(t.status) && t.status_updated_at
+      && localDateStr(new Date(t.status_updated_at)) === day && !picked.some(p => p.id === t.id))
+    .map(t => ({ id: t.id, name: `${t.client} — ${t.name}`, time: t.status_updated_at, result: 'extra',
+      note: t.status === 'Exported' ? 'Sent to Shanjeev' : 'Sent for caption' }));
+  return [...picked, ...extra];
+}
+
+// Turns a list of work into counts, a score and a category
+function workSummary(list) {
+  const count  = result => list.filter(w => w.result === result).length;
+  const judged = list.filter(w => ['ontime', 'late', 'missed'].includes(w.result));
+  const score  = judged.length ? Math.round(100 * reelPoints(judged) / judged.length) : null;
+  const finished = new Set(list.filter(w => ['ontime', 'late', 'extra'].includes(w.result)).map(w => w.id)).size;
+  return { finished, ontime: count('ontime'), late: count('late'), missed: count('missed'), extra: count('extra'), score,
+    pill: score === null ? '<span class="pill pill-neutral">No score yet</span>' : `<span class="pill ${perfCategory(score).pill}">${perfCategory(score).label} · ${score}%</span>` };
+}
+
+function workLine(w) {
+  const m = {
+    ontime: ['✅', 'On time',      'pill-success'],
+    late:   ['🕒', 'Late',         'pill-warning'],
+    missed: ['❌', 'Not finished', 'pill-danger'],
+    open:   ['⏳', 'Still to do',  'pill-neutral'],
+    extra:  ['➕', w.note,         'pill-info'],
+    other:  [planIcon(w.status), 'Other work', 'pill-neutral'],
+  }[w.result];
+  const time = w.time && w.result !== 'missed' && w.result !== 'open' ? ' · ' + fmtTime(w.time) : '';
+  return `<div class="work-line"><span>${m[0]}</span>
+    <div style="flex:1;min-width:0;">${esc(w.name)}${w.reason ? `<div style="font-size:11px;color:var(--muted);">${esc(w.reason)}</div>` : ''}</div>
+    <span class="pill ${m[2]}">${m[1]}${time}</span></div>`;
+}
+
+async function renderDailyPerf() {
+  const today = localDateStr();
+  const day   = perfDay || today;
+  const month = perfMonth || today.slice(0, 7);
+  const isDay = perfView === 'day';
+  const body  = document.getElementById('daily-perf-body');
+
+  document.getElementById('dp-day').className   = `btn btn-sm ${isDay ? 'btn-primary' : ''}`;
+  document.getElementById('dp-month').className = `btn btn-sm ${isDay ? '' : 'btn-primary'}`;
+  document.getElementById('dp-label').textContent = !isDay ? fmtMonth(month) : (day === today ? 'Today, ' : '') + fmt(day);
+  document.getElementById('dp-next').disabled = isDay ? day >= today : month >= today.slice(0, 7);
+
+  // Load that day or month from the database (older days aren't kept in memory)
+  const [y, m] = month.split('-').map(Number);
+  const from = isDay ? day : `${month}-01`;
+  const to   = isDay ? day : `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+  const wanted = perfView + from;
+  body.dataset.wanted = wanted;
+  const { data, error } = await sb.from('daily_updates').select('*').gte('update_date', from).lte('update_date', to);
+  if (body.dataset.wanted !== wanted) return; // they clicked something else while this was loading
+  if (error) { body.innerHTML = `<div class="empty-state">Could not load: ${esc(error.message)}</div>`; return; }
+
+  const people = isManager() ? peopleFor('editor') : [currentUser];
+  const recOf  = (name, d) => data.find(r => r.member_name === name && r.update_date === d);
+  if (!people.length) { body.innerHTML = '<div class="empty-state">No editors yet.</div>'; return; }
+  body.innerHTML = isDay ? dayPerfHtml(people, day, recOf) : monthPerfHtml(people, month, today, recOf);
+}
+
+function dayPerfHtml(people, day, recOf) {
+  return `<div class="perf-grid">${people.map(name => {
+    const rec = recOf(name, day), work = dayWork(name, day, rec), sum = workSummary(work);
+    const group = (title, list) => list.length ? `<div class="plan-head">${title}</div>${list.map(workLine).join('')}` : '';
+    return `<div class="card" style="margin:0;">
+      <div class="card-header"><span style="font-size:14px;font-weight:700;">${avBadge(name)}</span>${rec?.is_shoot_day ? '<span class="pill pill-success">🎬 Shoot day</span>' : sum.pill}</div>
+      <div class="card-body">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;">
+          <strong>${sum.finished} reel${sum.finished === 1 ? '' : 's'} finished</strong>
+          ${rec?.morning_done ? checkInPill(rec.checked_in_at) : '<span class="pill pill-danger">No morning plan</span>'}
+        </div>
+        ${group('Before lunch', work.filter(w => w.section === 'before'))}
+        ${group('After lunch',  work.filter(w => w.section === 'after'))}
+        ${group('Also finished (not in the plan)', work.filter(w => w.result === 'extra'))}
+        ${work.length || rec?.is_shoot_day ? '' : '<div class="plan-line" style="color:var(--muted);margin-top:8px;">Nothing recorded for this day.</div>'}
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function monthPerfHtml(people, month, today, recOf) {
+  const [y, m] = month.split('-').map(Number);
+  const days = Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`).filter(d => d <= today);
+  const all = people.map(name => {
+    const byDay = days.map(d => ({ d, rec: recOf(name, d), work: dayWork(name, d, recOf(name, d)) }));
+    return { name, byDay, sum: workSummary(byDay.flatMap(x => x.work)), plans: byDay.filter(x => x.rec?.morning_done).length };
+  }).sort((a, b) => (b.sum.score ?? -1) - (a.sum.score ?? -1));
+
+  const rows = all.map(p => `<tr>
+    <td style="font-weight:600;">${avBadge(p.name)}</td><td>${p.sum.pill}</td>
+    <td style="font-weight:800;font-size:15px;">${p.sum.finished}</td>
+    <td style="color:var(--success);font-weight:700;">${p.sum.ontime}</td>
+    <td style="color:var(--warning);font-weight:700;">${p.sum.late}</td>
+    <td style="color:var(--danger);font-weight:700;">${p.sum.missed}</td>
+    <td>${p.sum.extra}</td><td>${p.plans}</td></tr>`).join('');
+
+  // Day-by-day list for each person, newest first
+  const details = all.map(p => {
+    const list = p.byDay.filter(x => x.work.length || x.rec?.is_shoot_day).reverse();
+    return `<details class="card fold" style="padding:0 18px;" ${all.length === 1 ? 'open' : ''}>
+      <summary>${esc(p.name)} — day by day</summary>
+      ${list.map(x => `<div style="padding-bottom:12px;">
+        <div class="plan-head">${new Date(x.d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</div>
+        ${x.rec?.is_shoot_day ? '<div class="work-line">🎬 Shoot day</div>' : ''}${x.work.map(workLine).join('')}
+      </div>`).join('') || '<div class="empty-state">Nothing recorded this month.</div>'}
+    </details>`;
+  }).join('');
+
+  return `<div class="card"><div class="tbl-wrap"><table>
+      <thead><tr><th>Editor</th><th>Category</th><th>Reels Finished</th><th>On Time</th><th>Late</th><th>Not Finished</th><th>Not In Plan</th><th>Days With Plan</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></div>${details}`;
 }
 
 
