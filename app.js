@@ -1691,7 +1691,12 @@ function renderReelPool() {
 // Given to the wrong person? Put it back on the Reels to Edit page.
 function putBackButton(t) {
   return t.shoot_id && videoStage(t) === 'Editing' && !changesAsked(t)
-    ? `<button class="btn btn-sm" onclick="saveVideo('tasks','${t.id}',{ owner: null })">↩ Put back</button>` : '';
+    ? `<button class="btn btn-sm" onclick="putReelBack('${t.id}')">↩ Put back</button>` : '';
+}
+
+async function putReelBack(id) {
+  const from = tasks.find(t => t.id === id)?.owner;
+  if (await saveVideo('tasks', id, { owner: null })) await removeFromPlan(from, id);
 }
 
 // -- Approvals: Shanjeev first, then the client --
@@ -4118,53 +4123,131 @@ function reelTarget(doneReels) {
   return videos ? Math.min(MIN_REELS_PER_DAY, videos + doneReels) : free.length && !doneReels ? 1 : 0;
 }
 
-// Morning form: choose when to finish each pending reel
-function reelPickerHtml(todayRec, yesterRec) {
-  const inList = (list, id) => (list || []).some(t => t.task_id === id);
-  const planned = [...(todayRec?.before_lunch || []), ...(todayRec?.after_lunch || [])].filter(t => t.task_id);
-  const doneIds = planned.filter(t => t.status === 'completed').map(t => t.task_id);
-  const items = myPendingItems().filter(t => !doneIds.includes(t.id))
+// -- Morning form: "+ Add reel" (brand → reel) and "+ Add separate task", before and after lunch --
+
+// Reels this person can choose: their own pending ones + ones nobody has been given yet
+function choosableReels() {
+  const free = currentProfile?.role === 'content' ? tasks.filter(t => isScript(t) && videoStage(t) === 'To Assign') : reelsToPick();
+  const done = planDoneIds(todayPlan(currentUser));
+  return [...myPendingItems(), ...free].filter(t => !done.includes(t.id))
     .sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-  const rows = items.map(t => {
-    const when = inList(todayRec?.before_lunch, t.id) ? 'before' : inList(todayRec?.after_lunch, t.id) ? 'after' : '';
-    const fromYesterday = inList(yesterRec?.before_lunch, t.id) || inList(yesterRec?.after_lunch, t.id);
-    return `<div class="pick-row">
-      <div style="flex:1;min-width:150px;">
-        <div style="font-size:13px;font-weight:600;">${esc(t.name)}</div>
-        <div style="font-size:11px;color:var(--muted);">${esc(t.client)}${fromYesterday ? ' · <strong style="color:var(--warning);">not finished yesterday</strong>' : ''}</div>
+}
+function planDoneIds(rec) {
+  return [...(rec?.before_lunch || []), ...(rec?.after_lunch || [])].filter(t => t.task_id && t.status === 'completed').map(t => t.task_id);
+}
+function waitingForCaption(t) { return t.status === 'Sent for Caption' && !t.caption_done; }
+
+function planFormHtml(todayRec) {
+  const done   = planDoneIds(todayRec).length;
+  const target = reelTarget(done);
+  const box = (when, title) => `
+    <div class="plan-box">
+      <div class="plan-box-title">${title}</div>
+      <div id="plan-${when}"></div>
+      <div class="btn-row">
+        <button class="btn btn-sm btn-primary" onclick="addPlanReel('${when}')">+ Add reel</button>
+        <button class="btn btn-sm" onclick="addPlanTask('${when}')">+ Add separate task</button>
       </div>
-      <div>${editStatusPill(t, t.caption_done)}</div>
-      <div style="min-width:70px;">${ddPill(t.deadline)}</div>
-      <select class="du-reel assign-sel" data-id="${t.id}" data-waiting="${t.status === 'Sent for Caption' && !t.caption_done ? 1 : ''}">
-        <option value="">Not today</option>
-        <option value="before" ${when === 'before' ? 'selected' : ''}>Before lunch</option>
-        <option value="after" ${when === 'after' ? 'selected' : ''}>After lunch</option>
-      </select>
     </div>`;
-  }).join('');
-  return `<div class="fg">
-    <label>🎬 Which reels will you finish today?${reelTarget(doneIds.length) ? ` <span style="color:var(--danger);">Pick at least ${reelTarget(doneIds.length)}</span>` : ''}</label>
-    <div class="pick-list">${rows || '<div class="empty-state" style="padding:14px;">No reels assigned to you right now. Add your other work below.</div>'}</div>
-    ${doneIds.length ? `<div style="font-size:12px;color:var(--success);font-weight:600;margin-top:4px;">✅ ${doneIds.length} already finished today</div>` : ''}
-  </div>`;
+  return `
+    <div style="font-size:13px;font-weight:600;color:var(--p800);margin-bottom:8px;">What will you finish today?
+      ${target ? `<span style="color:var(--danger);">Pick at least ${target} reel${target > 1 ? 's' : ''}</span>` : ''}
+      ${done ? `<span style="color:var(--success);"> · ✅ ${done} already finished today</span>` : ''}
+    </div>
+    <div class="plan-boxes">${box('before', '☀️ Before Lunch')}${box('after', '🌤️ After Lunch')}</div>`;
+}
+
+// Puts a saved plan or draft back into the form
+function fillPlanForm(todayRec) {
+  if (!document.getElementById('plan-before')) return; // the form isn't on screen
+  const reels = choosableReels();
+  [['before', todayRec?.before_lunch], ['after', todayRec?.after_lunch]].forEach(([when, list]) => {
+    (list || []).forEach(t => {
+      if (!t.task_id) addPlanTask(when, t.task);
+      else if (reels.some(r => r.id === t.task_id)) addPlanReel(when, t.task_id);
+    });
+    if (!document.getElementById('plan-' + when).children.length && reels.length) addPlanReel(when); // start with one empty line
+  });
+}
+
+function addPlanReel(when, reelId = '') {
+  const reels = choosableReels();
+  if (!reels.length) { toast('No reels to choose right now — add a separate task.'); return; }
+  const brands = [...new Set(reels.map(t => (t.client || '').trim()))].sort();
+  const chosen = reels.find(t => t.id === reelId);
+  const brand  = chosen ? chosen.client.trim() : brands.length === 1 ? brands[0] : '';
+  const row = document.createElement('div');
+  row.className = 'plan-row';
+  row.innerHTML = `
+    <select class="plan-brand" onchange="fillPlanReels(this.parentElement)">
+      <option value="">Choose brand</option>
+      ${brands.map(b => `<option value="${esc(b)}" ${b === brand ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+    </select>
+    <select class="plan-reel"></select>
+    <button class="btn btn-sm btn-danger" title="Remove" onclick="this.parentElement.remove()">✕</button>`;
+  document.getElementById('plan-' + when).appendChild(row);
+  fillPlanReels(row, reelId);
+}
+
+// The second dropdown only shows reels of the chosen brand
+function fillPlanReels(row, reelId = '') {
+  const brand = row.querySelector('.plan-brand').value;
+  const note  = t => !t.owner ? 'not assigned yet' : changesAsked(t) ? 'changes needed' : waitingForCaption(t) ? 'waiting for caption' : '';
+  row.querySelector('.plan-reel').innerHTML = `<option value="">${brand ? 'Choose reel' : 'Choose brand first'}</option>`
+    + choosableReels().filter(t => brand && (t.client || '').trim() === brand).map(t =>
+      `<option value="${t.id}" ${t.id === reelId ? 'selected' : ''}>${esc([t.name, t.deadline ? 'due ' + fmt(t.deadline) : '', note(t)].filter(Boolean).join(' · '))}</option>`).join('');
+}
+
+function addPlanTask(when, text = '') {
+  const row = document.createElement('div');
+  row.className = 'plan-row';
+  row.innerHTML = `
+    <input class="plan-task" placeholder="Type the task" value="${esc(text)}">
+    <button class="btn btn-sm btn-danger" title="Remove" onclick="this.parentElement.remove()">✕</button>`;
+  document.getElementById('plan-' + when).appendChild(row);
+  if (!text) row.querySelector('input').focus();
 }
 
 // Reads the morning form. Anything already in today's plan keeps its status.
 function readMorningForm() {
-  const rec = todayPlan(currentUser);
-  const old = [...(rec?.before_lunch || []), ...(rec?.after_lunch || [])];
-  const work = myPendingItems();
-  const section = (when, boxId, oldList) => {
-    const doneReels = (oldList || []).filter(t => t.task_id && t.status === 'completed');
-    const reels = [...document.querySelectorAll('.du-reel')].filter(el => el.value === when).map(el => {
-      const t = work.find(x => x.id === el.dataset.id);
-      return old.find(x => x.task_id === el.dataset.id) || { task: t ? `${t.client} — ${t.name}` : 'Reel', task_id: el.dataset.id, status: '', reason: '' };
+  const rec  = todayPlan(currentUser);
+  const old  = [...(rec?.before_lunch || []), ...(rec?.after_lunch || [])];
+  const work = choosableReels();
+  const section = (when, oldList) => {
+    const items = (oldList || []).filter(t => t.task_id && t.status === 'completed');
+    document.querySelectorAll(`#plan-${when} .plan-row`).forEach(row => {
+      const id   = row.querySelector('.plan-reel')?.value;
+      const text = row.querySelector('.plan-task')?.value.trim();
+      if (id) {
+        const t = work.find(x => x.id === id);
+        items.push(old.find(x => x.task_id === id) || { task: t ? `${t.client} — ${t.name}` : 'Reel', task_id: id, status: '', reason: '' });
+      } else if (text) {
+        items.push(old.find(x => !x.task_id && x.task === text) || { task: text, status: '', reason: '' });
+      }
     });
-    const other = (document.getElementById(boxId)?.value || '').split('\n').map(x => x.trim()).filter(Boolean)
-      .map(task => old.find(x => !x.task_id && x.task === task) || { task, status: '', reason: '' });
-    return [...doneReels, ...reels, ...other];
+    return items;
   };
-  return { before: section('before', 'du-before', rec?.before_lunch), after: section('after', 'du-after', rec?.after_lunch) };
+  return { before: section('before', rec?.before_lunch), after: section('after', rec?.after_lunch) };
+}
+
+// Reels nobody had yet become this person's when they submit their plan
+async function takeChosenReels(ids) {
+  for (const id of ids) {
+    const t = tasks.find(x => x.id === id);
+    if (!t || sameName(t.owner, currentUser)) continue;
+    let taken = !!t.owner;
+    if (!taken) {
+      _markLocalWrite();
+      // Only succeeds if nobody else was given it a moment earlier
+      const { data, error } = await sb.from('tasks').update({ owner: currentUser }).eq('id', id).is('owner', null).select();
+      if (error) { toast('Update failed: ' + error.message); return false; }
+      taken = !data.length;
+      if (!taken) tasks = tasks.map(x => x.id === id ? { ...x, owner: currentUser } : x);
+    }
+    if (taken) { toast(`"${t.name}" was just given to someone else — choose another reel.`); return false; }
+  }
+  updateStageBadges();
+  return true;
 }
 
 function renderDailyUpdate() {
@@ -4184,7 +4267,7 @@ function renderDailyUpdate() {
   const carryovers = [];
   if (yesterRec) {
     [...(yesterRec.before_lunch||[]), ...(yesterRec.after_lunch||[])].forEach(t => {
-      if (t.status !== 'completed' && !t.task_id) carryovers.push(t.task); // unfinished reels are in the reel list anyway
+      if (t.status !== 'completed' && (!t.task_id || myPendingItems().some(x => x.id === t.task_id))) carryovers.push(t.task);
     });
   }
 
@@ -4195,13 +4278,10 @@ function renderDailyUpdate() {
     const carryHtml = carryovers.length ? `
       <div style="margin-bottom:16px;background:#fef9c3;border:1px solid #fde047;border-radius:8px;padding:12px;">
         <div style="font-size:11px;font-weight:700;color:#92400e;text-transform:uppercase;margin-bottom:8px;">⚠ Carry-Over from Yesterday — Include if still pending</div>
-        ${carryovers.map(t => `<div style="font-size:13px;padding:3px 0;color:#78350f;">• ${t}</div>`).join('')}
+        ${carryovers.map(t => `<div style="font-size:13px;padding:3px 0;color:#78350f;">• ${esc(t)}</div>`).join('')}
       </div>` : '';
 
-    // Pre-fill from existing submitted record (edit mode), draft in DB, or localStorage
-    const draftBefore = todayRec?.before_lunch?.filter(t=>!t.task_id).map(t=>t.task).join('\n') || localStorage.getItem(`du-draft-before-${currentUser}-${todayStr}`) || '';
-    const draftAfter  = todayRec?.after_lunch?.filter(t=>!t.task_id).map(t=>t.task).join('\n')  || localStorage.getItem(`du-draft-after-${currentUser}-${todayStr}`)  || '';
-    const hasDraft    = !!(draftBefore || draftAfter);
+    const hasDraft = !!(todayRec?.before_lunch?.length || todayRec?.after_lunch?.length);
 
     html = `
       <div class="card" style="border:2px solid var(--p400);">
@@ -4219,17 +4299,7 @@ function renderDailyUpdate() {
             </select>
           </div>
           <div id="du-task-section">
-            ${reelPickerHtml(todayRec, yesterRec)}
-            <div class="form-grid">
-              <div class="fg">
-                <label>Before Lunch — Other Work</label>
-                <textarea id="du-before" rows="5" placeholder="Anything that isn't in the list above&#10;One task per line" style="font-size:13px;">${draftBefore}</textarea>
-              </div>
-              <div class="fg">
-                <label>After Lunch — Other Work</label>
-                <textarea id="du-after" rows="5" placeholder="Anything that isn't in the list above&#10;One task per line" style="font-size:13px;">${draftAfter}</textarea>
-              </div>
-            </div>
+            ${planFormHtml(todayRec)}
           </div>
           <div id="du-shoot-notice" style="display:none;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:14px;margin-bottom:8px;">
             <div style="font-size:14px;font-weight:600;color:#065f46;">🎬 Shoot Day — 100 points will be awarded automatically</div>
@@ -4351,6 +4421,7 @@ function renderDailyUpdate() {
       </div></div>` + html;
   }
   document.getElementById('daily-update-body').innerHTML = html;
+  fillPlanForm(todayRec);
   loadDailyMonthData();
 }
 
@@ -4481,26 +4552,16 @@ function toggleShootDay() {
 
 async function saveMorningDraft() {
   const todayStr = new Date().toISOString().split('T')[0];
-  const beforeVal = document.getElementById('du-before')?.value || '';
-  const afterVal  = document.getElementById('du-after')?.value  || '';
-
-  // Save to localStorage as immediate backup
-  localStorage.setItem(`du-draft-before-${currentUser}-${todayStr}`, beforeVal);
-  localStorage.setItem(`du-draft-after-${currentUser}-${todayStr}`,  afterVal);
-
-  // Also persist to DB so it syncs across devices
   const { before, after } = readMorningForm();
-  if (before.length || after.length) {
-    setSyncing(); _markLocalWrite();
-    const { data, error } = await sb.from('daily_updates')
-      .upsert([{ member_name: currentUser, update_date: todayStr, before_lunch: before, after_lunch: after, morning_done: false, eod_done: false }],
-        { onConflict: 'member_name,update_date' }).select();
-    if (!error && data) {
-      const idx = dailyUpdates.findIndex(d => d.member_name === currentUser && d.update_date === todayStr);
-      if (idx >= 0) dailyUpdates[idx] = data[0]; else dailyUpdates.push(data[0]);
-      setSynced();
-    }
-  }
+  if (!before.length && !after.length) { toast('Nothing to save yet.'); return; }
+  setSyncing(); _markLocalWrite();
+  const { data, error } = await sb.from('daily_updates')
+    .upsert([{ member_name: currentUser, update_date: todayStr, before_lunch: before, after_lunch: after, morning_done: false, eod_done: false }],
+      { onConflict: 'member_name,update_date' }).select();
+  if (error) { setSyncError(); toast('Save failed: ' + error.message); return; }
+  setSynced();
+  const idx = dailyUpdates.findIndex(d => d.member_name === currentUser && d.update_date === todayStr);
+  if (idx >= 0) dailyUpdates[idx] = data[0]; else dailyUpdates.push(data[0]);
   toast('Draft saved — come back anytime to submit.');
   // Refresh pill to show "Draft saved"
   renderDailyUpdate();
@@ -4510,14 +4571,18 @@ async function saveMorningPlan() {
   const isShoot = document.getElementById('du-day-type')?.value === 'shoot';
   const { before, after } = isShoot ? { before: [], after: [] } : readMorningForm();
 
-  // Enough reels picked? (picks still waiting for a caption don't count)
   if (!isShoot) {
-    const done   = [...before, ...after].filter(t => t.task_id && t.status === 'completed').length;
-    const picked = [...document.querySelectorAll('.du-reel')].filter(el => el.value && !el.dataset.waiting).length;
+    const all = [...before, ...after].filter(t => t.task_id);
+    const ids = all.filter(t => t.status !== 'completed').map(t => t.task_id);
+    if (new Set(ids).size !== ids.length) { toast('You picked the same reel twice.'); return; }
+    // Enough reels picked? (reels still waiting for a caption don't count)
+    const done   = all.length - ids.length;
+    const picked = choosableReels().filter(t => ids.includes(t.id) && !waitingForCaption(t)).length;
     const target = reelTarget(done);
     if (picked + done < target) { toast(`Pick at least ${target} reel${target > 1 ? 's' : ''} for today — you have picked ${picked + done}.`); return; }
   }
-  if (!isShoot && !before.length && !after.length) { toast('Add at least one task.'); return; }
+  if (!isShoot && !before.length && !after.length) { toast('Add at least one reel or task.'); return; }
+  if (!(await takeChosenReels([...before, ...after].filter(t => t.status !== 'completed').map(t => t.task_id).filter(Boolean)))) return;
 
   const todayStr = new Date().toISOString().split('T')[0];
   const row = { member_name: currentUser, update_date: todayStr, before_lunch: before, after_lunch: after, morning_done: true, eod_done: isShoot, is_shoot_day: isShoot };
@@ -4530,10 +4595,6 @@ async function saveMorningPlan() {
   if (error) { setSyncError(); toast('Save failed: ' + error.message); return; }
   setSynced(); toast(_duEditMode ? 'Plan updated!' : 'Morning plan submitted!');
   _duEditMode = false;
-
-  // Clear localStorage draft once officially submitted
-  localStorage.removeItem(`du-draft-before-${currentUser}-${todayStr}`);
-  localStorage.removeItem(`du-draft-after-${currentUser}-${todayStr}`);
 
   const idx = dailyUpdates.findIndex(d => d.member_name === currentUser && d.update_date === todayStr);
   if (idx >= 0) dailyUpdates[idx] = data[0]; else dailyUpdates.push(data[0]);
