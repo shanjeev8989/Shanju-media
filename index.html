@@ -9,7 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <!-- Styles: edit styles.css to change colours / layout -->
-  <link rel="stylesheet" href="styles.css?v=44">
+  <link rel="stylesheet" href="styles.css?v=45">
 </head>
 <body>
 
@@ -122,11 +122,10 @@
     <!-- Click a heading to open or close it -->
     <details class="nav-group">
       <summary class="nav-section">Team &amp; Reports</summary>
-      <div class="nav-item" data-page="team" onclick="nav('team')"><span class="nav-icon">👥</span> Team View</div>
-      <div class="nav-item" data-page="team-daily" onclick="nav('team-daily')"><span class="nav-icon">📊</span> Team Daily</div>
-      <div class="nav-item" data-page="client-audit" onclick="nav('client-audit')"><span class="nav-icon">📈</span> Client Audit</div>
-      <div class="nav-item" data-page="completed-tasks" onclick="nav('completed-tasks')"><span class="nav-icon">📁</span> Completed Tasks</div>
-      <div class="nav-item" data-page="pipeline" onclick="nav('pipeline')"><span class="nav-icon">🚀</span> Post Pipeline</div>
+      <div class="nav-item" data-page="team" onclick="nav('team')"><span class="nav-icon">👥</span> Team Report</div>
+      <div class="nav-item" data-page="pipeline" onclick="nav('pipeline')"><span class="nav-icon">🚀</span> Content Tracker</div>
+      <div class="nav-item" data-page="client-audit" onclick="nav('client-audit')"><span class="nav-icon">📈</span> Client Report</div>
+      <div class="nav-item" data-page="completed-tasks" onclick="nav('completed-tasks')"><span class="nav-icon">📁</span> Completed Work</div>
       <div class="nav-item" data-page="expenses" onclick="nav('expenses')"><span class="nav-icon">💸</span> Daily Expenses</div>
     </details>
     <details class="nav-group">
@@ -446,22 +445,28 @@
     <div class="page" id="page-completed-tasks">
       <div class="topbar">
         <div>
-          <div class="page-title">📁 Completed Tasks</div>
-          <div class="page-sub">Tasks of clients no longer on the Clients list</div>
+          <div class="page-title">📁 Completed Work</div>
+          <div class="page-sub">Videos published and scripts approved, month by month</div>
+        </div>
+        <div class="btn-row" style="align-items:center;">
+          <button class="btn btn-sm" onclick="moveDoneMonth(-1)">&#9664;</button>
+          <span id="done-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center;"></span>
+          <button class="btn btn-sm" id="done-next" onclick="moveDoneMonth(1)">&#9654;</button>
+          <select class="filter-sel" id="done-client" onchange="renderCompletedTasks()"></select>
         </div>
       </div>
-      <div id="completed-body" style="max-width:900px;"></div>
+      <div id="completed-body"></div>
     </div>
 
     <!-- =====================================================
-         CLIENT AUDIT PAGE — weekly followers, reel views, monthly report
+         CLIENT REPORT PAGE — weekly followers, reel views, monthly report
          (opened from the 📊 Audit button on the Clients page)
          ===================================================== -->
     <div class="page" id="page-client-audit">
       <div class="topbar">
         <div>
-          <div class="page-title">📊 Client Audit</div>
-          <div class="page-sub">Weekly followers, reel views &amp; monthly report</div>
+          <div class="page-title">📈 Client Report</div>
+          <div class="page-sub">Work done, videos in progress, followers and views</div>
         </div>
         <div class="btn-row" style="gap:6px;">
           <button class="btn btn-sm" onclick="nav('clients', null)">← Clients</button>
@@ -469,6 +474,20 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">📈 Monthly Report</span>
+          <div class="btn-row" style="gap:6px;">
+            <input type="month" id="ca-month" onchange="renderClientMonthlyReport()" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
+            <button class="btn btn-sm" onclick="printClientReport()">🖨 Print</button>
+          </div>
+        </div>
+        <div class="card-body"><div id="ca-report"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">🔄 In progress now</span></div>
+        <div class="card-body" id="ca-now"></div>
+      </div>
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header"><span class="card-title">📅 Weekly Audit — Followers</span></div>
         <div class="card-body">
@@ -484,6 +503,8 @@
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header"><span class="card-title">🎬 Reels &amp; Views</span><span style="font-size:11px;color:var(--muted);">Update views &amp; engagement every week — red date = not updated in 7 days</span></div>
         <div class="card-body">
+          <div id="ca-reels"></div>
+          <details class="fold"><summary>+ Add an older reel by hand (published videos are added by themselves)</summary>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
             <input id="ca-r-title" placeholder="Reel name" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
             <input id="ca-r-link" placeholder="Instagram link (optional)" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
@@ -491,20 +512,10 @@
             <input type="number" id="ca-r-views" min="0" placeholder="Views" style="width:110px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
             <button class="btn btn-primary btn-sm" onclick="addReel()">+ Add Reel</button>
           </div>
-          <div id="ca-reels"></div>
+          </details>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <span class="card-title">📈 Monthly Report</span>
-          <div class="btn-row" style="gap:6px;">
-            <input type="month" id="ca-month" onchange="renderClientMonthlyReport()" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;">
-            <button class="btn btn-sm" onclick="printClientReport()">🖨 Print</button>
-          </div>
-        </div>
-        <div class="card-body"><div id="ca-report"></div></div>
-      </div>
     </div>
 
     <!-- =====================================================
@@ -559,24 +570,18 @@
     <div class="page" id="page-team">
       <div class="topbar">
         <div>
-          <div class="page-title">Team View</div>
-          <div class="page-sub">See who is doing what</div>
+          <div class="page-title">👥 Team Report</div>
+          <div class="page-sub">Each person's workload, deadlines and attendance</div>
+        </div>
+        <div class="btn-row" style="align-items:center;">
+          <button class="btn btn-sm" id="tm-month" onclick="setTeamView('month')">Month</button>
+          <button class="btn btn-sm" id="tm-day" onclick="setTeamView('day')">Daily plan</button>
+          <button class="btn btn-sm" onclick="moveTeam(-1)">&#9664;</button>
+          <span id="tm-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center;"></span>
+          <button class="btn btn-sm" id="tm-next" onclick="moveTeam(1)">&#9654;</button>
         </div>
       </div>
-      <div id="team-monthly-summary"></div>
-      <div id="team-daily-output"></div>
-      <div class="person-grid" id="person-grid"></div>
-      <div class="card" id="team-detail-card" style="display:none;">
-        <div class="card-header"><span class="card-title" id="team-detail-name"></span></div>
-        <div class="card-body">
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Client</th><th>Task</th><th>Status</th><th>Deadline</th><th>Next Step</th></tr></thead>
-              <tbody id="team-detail-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+      <div id="team-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
     </div>
 
 
@@ -663,22 +668,17 @@
     <div class="page" id="page-pipeline">
       <div class="topbar">
         <div>
-          <div class="page-title">🚀 Posting Schedule</div>
-          <div class="page-sub">Monthly content tracker</div>
+          <div class="page-title">🚀 Content Tracker</div>
+          <div class="page-sub">Where every video is in the workflow — updates by itself</div>
         </div>
-        <div class="btn-row" style="flex-wrap:wrap;gap:6px;">
-          <button class="btn btn-sm" onclick="plMonthPrev()">&#9664;</button>
-          <span id="pl-month-label" style="font-size:13px;font-weight:600;min-width:150px;text-align:center;"></span>
-          <button class="btn btn-sm" onclick="plMonthNext()">&#9654;</button>
-          <select id="pl-filter-client" onchange="renderPipeline()"
-            style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:var(--w);">
-            <option value="">All Clients</option>
-          </select>
-          <button class="btn btn-primary btn-sm" onclick="openModal('modal-pipeline')">+ Add</button>
+        <div class="btn-row" style="align-items:center;">
+          <button class="btn btn-sm" onclick="moveTracker(-1)">&#9664;</button>
+          <span id="pl-month-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center;"></span>
+          <button class="btn btn-sm"  onclick="moveTracker(1)">&#9654;</button>
+          <select class="filter-sel" id="pl-filter-client" onchange="renderPipeline()"></select>
         </div>
       </div>
-
-      <div id="pipeline-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+      <div id="pipeline-body"></div>
     </div>
 
 
@@ -921,24 +921,6 @@
     </div>
 
     <!-- =====================================================
-         TEAM DAILY PAGE (manager / owner only)
-         ===================================================== -->
-    <div class="page" id="page-team-daily">
-      <div class="topbar">
-        <div>
-          <div class="page-title">📊 Team Daily</div>
-          <div class="page-sub">Daily planning &amp; accountability</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button class="btn btn-sm" onclick="teamDailyPrev()">&#9664;</button>
-          <span id="team-daily-label" style="font-size:13px;font-weight:600;min-width:160px;text-align:center;"></span>
-          <button class="btn btn-sm" onclick="teamDailyNext()">&#9654;</button>
-        </div>
-      </div>
-      <div id="team-daily-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
-    </div>
-
-    <!-- =====================================================
          IDEAS PAGE (founder only)
          ===================================================== -->
     <div class="page" id="page-ideas">
@@ -1014,7 +996,7 @@
       <div class="fg"><label>Task Name</label><input id="t-name" placeholder="e.g. Reel 2 Edit"></div>
       <div class="fg"><label>Type</label>
         <select id="t-type">
-          <optgroup label="🎬 Video Content (auto-adds to Pipeline)">
+          <optgroup label="🎬 Video Content">
             <option>Reel</option>
             <option>Promo Video</option>
             <option>Talking Head Video</option>
@@ -1145,37 +1127,6 @@
     <div class="modal-footer">
       <button class="btn" onclick="closeModal('modal-post')">Cancel</button>
       <button class="btn btn-primary" onclick="savePost()">Save</button>
-    </div>
-  </div>
-</div>
-
-<!-- Add Pipeline Content Item -->
-<div class="modal-overlay" id="modal-pipeline">
-  <div class="modal">
-    <div class="modal-title">🚀 Add Content to Pipeline</div>
-    <div class="form-grid">
-      <div class="fg"><label>Client</label><input id="pl-client" placeholder="e.g. Ramraj"></div>
-      <div class="fg"><label>Content Title</label><input id="pl-content-title" placeholder="e.g. Founder Story Reel"></div>
-      <div class="fg"><label>Platform</label>
-        <select id="pl-platform">
-          <option>Instagram</option><option>YouTube</option><option>Facebook</option><option>LinkedIn</option><option>Multiple</option>
-        </select>
-      </div>
-      <div class="fg"><label>Planned Post Date</label><input type="date" id="pl-planned-date"></div>
-    </div>
-    <div class="fg"><label>Current Status</label>
-      <select id="pl-content-status">
-        <option>Planned</option><option>Script Ready</option>
-        <option>Shot Pending</option><option>Shot Done</option>
-        <option>Edit Pending</option><option>Edit Done</option>
-        <option>QC Pending</option><option>QC Done</option>
-        <option>Approval Pending</option><option>Approved</option>
-        <option>Caption Ready</option><option>Scheduled</option><option>Posted</option>
-      </select>
-    </div>
-    <div class="modal-footer">
-      <button class="btn" onclick="closeModal('modal-pipeline')">Cancel</button>
-      <button class="btn btn-primary" onclick="savePipeline()">Save</button>
     </div>
   </div>
 </div>
@@ -1423,7 +1374,7 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=44"></script>
+<script src="app.js?v=45"></script>
 
 </body>
 </html>

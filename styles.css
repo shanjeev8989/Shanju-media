@@ -119,6 +119,14 @@ button.chip:hover { background: var(--p100); }
 .btn:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 700px) { .perf-grid { grid-template-columns: 1fr; } }
 
+/* ---- Content Tracker ---- */
+.stage-bar { display: flex; gap: 3px; }
+.stage-bar span      { flex: 1; height: 7px; border-radius: 4px; background: var(--p100); }
+.stage-bar span.done { background: var(--success); }
+.stage-bar span.now  { background: var(--p600); }
+.chip.on   { background: var(--p600); border-color: var(--p600); color: #fff; }
+button.chip.on:hover { background: var(--p700); }
+
 /* ---- Pages ---- */
 .page        { display: none; }
 .page.active { display: block; }

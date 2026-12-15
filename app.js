@@ -35,22 +35,21 @@ let clientsLoaded = false; // true once the clients table loaded OK
 let archivedTasks = []; // tasks whose client is no longer on the Clients list
 let clientFollowers = []; // weekly follower counts per client
 let clientReels = [];     // reels per client with their views
-let auditClient = '';     // client open on the Client Audit page
-let teamDailyViewDate   = new Date().toISOString().split('T')[0];
+let auditClient = '';     // client open on the Client Report page
+let teamView = 'month', teamMonth = '', teamDay = ''; // Team Report: which tab and date is open
 let dailyMonthView      = new Date().toISOString().slice(0, 7); // "YYYY-MM"
 let teamProfiles = []; // all approved profiles — used for editor dropdown
 let currentUser = 'Shanju';
 let currentProfile = null; // { id, name, role }  — set after login
 let shootCalMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let postCalMonth  = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-let pipelineMonth = new Date().toISOString().slice(0, 7);
+let trackerMonth = '';   // Content Tracker month, empty = this month
+let trackerStage = '';   // Content Tracker stage filter, empty = all
+let doneMonth    = '';   // Completed Work month, empty = this month
 const TODAY = new Date(); TODAY.setHours(0, 0, 0, 0);
 
-// Video task types — creating one of these auto-adds to the pipeline
+// Video task types
 const VIDEO_TYPES = ['Reel','Promo Video','Talking Head Video','Ad Video','Content Video','YouTube Video','Short Video'];
-
-// Content pipeline status flow
-const CONTENT_STATUSES = ['Planned','Script Ready','Shot Pending','Shot Done','Edit Pending','Edit Done','QC Pending','QC Done','Approval Pending','Approved','Caption Ready','Scheduled','Posted'];
 
 // Team colours, roles, emojis — edit these to customise known members
 const PAL     = { Shanju:'#f5f3ff', Bharath:'#dbeafe', Minhaaj:'#d1fae5', Gowtham:'#fef3c7', Bava:'#fce7f3' };
@@ -180,6 +179,7 @@ async function loadAll(silent = false) {
       if (silentActivePage === 'client-audit')    renderClientAudit();
       if (silentActivePage === 'ideas')     renderIdeas();
       if (['reel-pool','founder-approval','my-tasks','shoot-cal','post-cal','clients','all-tasks','kanban'].includes(silentActivePage)) renderPage(silentActivePage);
+      if (silentActivePage === 'team' && teamView === 'month') renderTeam();
       if (silentActivePage === 'daily-perf' && perfView === 'day') renderDailyPerf();
     }
   } catch (e) {
@@ -272,7 +272,7 @@ async function dbDelete(table, id) {
 const CONTENT_PAGES = ['dashboard','my-tasks','kanban','daily-update','shoot-cal','post-cal','pipeline','ideas','client-audit'];
 
 const OWNER_PAGES   = ['payments','invoices','client-followup','performance','founder-panel','members'];
-const WORK_PAGES    = ['team','team-daily','completed-tasks','client-audit']; // owner, manager (+ content where listed above)
+const WORK_PAGES    = ['team','completed-tasks','client-audit']; // owner, manager (+ content where listed above)
 
 // Who can open which page. The menu and the step bar both follow this.
 function canOpen(id) {
@@ -410,7 +410,6 @@ function renderPage(id) {
   else if (id === 'invoices')        renderInvoices();
   else if (id === 'client-followup') renderClientFollowup();
   else if (id === 'daily-update')    renderDailyUpdate();
-  else if (id === 'team-daily')      renderTeamDaily();
   else if (id === 'performance')     renderPerformance();
   else if (id === 'daily-perf')      renderDailyPerf();
   else if (id === 'founder-panel')   renderFounderPanel();
@@ -1827,7 +1826,6 @@ async function setPublishDate(table, id, date) {
   const updates = { scheduled_upload_date: date || null, upload_status: date ? 'Scheduled' : 'Pending' };
   if (table === 'posts') updates.date = date; // keep the post day on the same date
   if (!(await saveVideo(table, id, updates))) return;
-  if (table === 'tasks') await syncPipeline(id);
   if (date) toast('Scheduled for ' + fmt(date) + '.');
 }
 
@@ -1837,36 +1835,16 @@ async function markPublished(table, id) {
   if (!item.schedDate) { toast('Set a publish date first.'); return; }
   if (!confirm(`Mark "${item.name}" as published?`)) return;
   if (!(await saveVideo(table, id, { upload_status: 'Published' }))) return;
-  if (table === 'tasks') await syncPipeline(id);
   toast('Published!');
   await addPublishedReelToAudit(table, id);
 }
 
-// Keeps the Post Pipeline page matching the calendar
-async function syncPipeline(taskId) {
-  const t = tasks.find(x => x.id === taskId);
-  const row = pipeline.find(p => p.task_id === taskId);
-  if (!t || (!row && !t.scheduled_upload_date)) return;
-  const posted = t.upload_status === 'Published';
-  const fields = {
-    planned_date: t.scheduled_upload_date, is_exported: true, client_approved: true, is_posted: posted,
-    posted_date: posted ? localDateStr() : null,
-    content_status: posted ? 'Posted' : t.scheduled_upload_date ? 'Scheduled' : 'Approved',
-  };
-  if (row) {
-    if (await dbUpdate('pipeline', row.id, fields)) pipeline = pipeline.map(p => p.id === row.id ? { ...p, ...fields } : p);
-  } else {
-    const saved = await dbInsert('pipeline', { client: t.client, content_title: t.name, task_id: t.id, ...fields }, true);
-    if (saved) pipeline.push(saved);
-  }
-}
-
-// When a reel is marked Published, add it to that client's Client Audit reel list (once)
+// When a reel is marked Published, add it to that client's Client Report reel list (once)
 async function addPublishedReelToAudit(table, id) {
   const src = table === 'tasks' ? tasks.find(t => t.id === id) : posts.find(p => p.id === id);
   if (!src) return;
-  const isReel = /reel|short/i.test([src.type, src.name, src.content_type].filter(Boolean).join(' '));
-  if (!isReel || clientReels.some(r => r.source_id === id)) return;
+  const isVideo = VIDEO_TYPES.includes(src.type) || /reel|short|video/i.test([src.type, src.name, src.content_type].filter(Boolean).join(' '));
+  if (!isVideo || clientReels.some(r => r.source_id === id)) return;
   const today = localDateStr();
   const sched = src.scheduled_upload_date || (table === 'posts' ? src.date : '');
   const saved = await dbInsert('client_reels', {
@@ -1877,14 +1855,14 @@ async function addPublishedReelToAudit(table, id) {
     views:       0,
     source_id:   id,
   }, true);
-  if (saved) { clientReels.unshift(saved); toast('Added to Client Audit — add its views & engagement there.'); }
+  if (saved) { clientReels.unshift(saved); toast('Added to the Client Report — add its views & engagement there.'); }
 }
 
 
 // ---- 8c. CLIENTS (owner + manager) ----
 
 // Tasks for clients not on the Clients list move out of every task view
-// and into the Completed Tasks page. Re-adding the client brings them back.
+// and to the bottom of the Completed Work page. Re-adding the client brings them back.
 function splitTasksByClient() {
   const all = [...tasks, ...archivedTasks];
   if (!clientsLoaded) { tasks = all; archivedTasks = []; return; } // clients table missing — keep everything visible
@@ -1894,31 +1872,60 @@ function splitTasksByClient() {
   archivedTasks = all.filter(t => !keep(t));
 }
 
+// Everything that has reached the end of the workflow: published videos + approved scripts
+function allWork() {
+  return [...tasks, ...archivedTasks, ...posts.filter(p => p.assigned_editor).map(p => ({ ...postAsTask(p), scheduled_upload_date: p.scheduled_upload_date || p.date, upload_link: p.upload_link }))];
+}
+function dayOf(ts)        { return ts ? (ts.length > 10 ? localDateStr(new Date(ts)) : ts) : ''; }
+function publishedDay(t)  { return dayOf(t.scheduled_upload_date || expDate(t)); }
+function inMonth(day, month) { return (day || '').startsWith(month); }
+
+function moveDoneMonth(step) { doneMonth = shiftMonth(doneMonth, step); renderCompletedTasks(); }
+
 function renderCompletedTasks() {
-  const byClient = {};
-  archivedTasks.forEach(t => { const c = (t.client || '—').trim(); (byClient[c] = byClient[c] || []).push(t); });
-  const names = Object.keys(byClient).sort();
-  document.getElementById('completed-body').innerHTML = names.map(c => `
-    <div class="card" style="padding:0;margin-bottom:16px;">
-      <div class="card-header">
-        <span class="card-title">${c}</span>
-        <span class="pill pill-neutral">${byClient[c].length} task${byClient[c].length > 1 ? 's' : ''}</span>
-      </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead><tr><th>Task</th><th>Type</th><th>Owner</th><th>Status</th><th>Created</th></tr></thead>
-          <tbody>${byClient[c]
-            .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
-            .map(t => `<tr>
-              <td style="font-weight:600;">${t.name}</td>
-              <td>${t.type || '—'}</td>
-              <td>${avBadge(t.owner)}</td>
-              <td>${statusPill(t.status || 'Active')}</td>
-              <td>${fmt(t.created_at)}</td>
-            </tr>`).join('')}</tbody>
-        </table>
-      </div>
-    </div>`).join('') || '<div class="card"><div class="card-body"><div class="empty-state">No completed tasks yet. When you remove a client from the Clients page, their tasks appear here.</div></div></div>';
+  const month = doneMonth || localDateStr().slice(0, 7);
+  document.getElementById('done-label').textContent = fmtMonth(month);
+  document.getElementById('done-next').disabled = month >= localDateStr().slice(0, 7);
+
+  const work = allWork();
+  let videos  = work.filter(t => videoStage(t) === 'Published' && inMonth(publishedDay(t), month));
+  let scripts = work.filter(t => videoStage(t) === 'Script Approved' && inMonth(dayOf(t.founder_approved_at || expDate(t)), month));
+
+  // Brand dropdown
+  const sel = document.getElementById('done-client'), cur = sel.value;
+  const brands = [...new Set([...videos, ...scripts].map(t => (t.client || '').trim()))].sort();
+  sel.innerHTML = '<option value="">All brands</option>' + brands.map(b => `<option value="${esc(b)}" ${b === cur ? 'selected' : ''}>${esc(b)}</option>`).join('');
+  if (sel.value) { videos = videos.filter(t => sameName(t.client, sel.value)); scripts = scripts.filter(t => sameName(t.client, sel.value)); }
+
+  // Days from the shoot to the post (only videos that came from a shoot)
+  const times = videos.map(t => {
+    const shoot = t.shoot_id && shoots.find(s => s.id === t.shoot_id);
+    return shoot ? Math.round((new Date(publishedDay(t)) - new Date(shoot.date)) / 86400000) : null;
+  }).filter(n => n !== null && n >= 0);
+
+  videos.sort((a, b) => publishedDay(b).localeCompare(publishedDay(a)));
+  const removed = {};
+  archivedTasks.forEach(t => { const c = (t.client || '—').trim(); (removed[c] = removed[c] || []).push(t); });
+
+  document.getElementById('completed-body').innerHTML = `
+    <div class="metric-grid">
+      <div class="mcard success"><div class="mcard-label">Videos published</div><div class="mcard-val">${videos.length}</div></div>
+      <div class="mcard purple"><div class="mcard-label">Scripts approved</div><div class="mcard-val">${scripts.length}</div></div>
+      <div class="mcard info"><div class="mcard-label">Clients served</div><div class="mcard-val">${new Set(videos.map(t => (t.client || '').trim().toLowerCase())).size}</div></div>
+      <div class="mcard warning"><div class="mcard-label">Shoot to post</div><div class="mcard-val">${times.length ? Math.round(arrAvg(times)) + 'd' : '—'}</div><div class="mcard-sub">average days</div></div>
+    </div>
+    <div class="card"><div class="card-header"><span class="card-title">🎬 Published videos</span></div><div class="tbl-wrap"><table>
+      <thead><tr><th>Video</th><th>Client</th><th>Editor</th><th>Published</th><th>Link</th></tr></thead>
+      <tbody>${videos.map(t => `<tr><td style="font-weight:600;">${esc(t.name)}</td><td>${esc(t.client)}</td><td>${avBadge(t.owner)}</td><td>${fmt(publishedDay(t))}</td><td>${openLink(t.upload_link)}</td></tr>`).join('')
+        || '<tr><td colspan="5" class="empty-state">Nothing published this month yet. Videos appear here when you click Mark Published on the Post Calendar.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-header"><span class="card-title">✍️ Approved scripts</span></div><div class="tbl-wrap"><table>
+      <thead><tr><th>Script</th><th>Client</th><th>Writer</th><th>Approved</th><th>Link</th></tr></thead>
+      <tbody>${scripts.map(t => `<tr><td style="font-weight:600;">${esc(t.name)}</td><td>${esc(t.client)}</td><td>${avBadge(t.owner)}</td><td>${fmt(t.founder_approved_at || expDate(t))}</td><td>${openLink(t.review_link)}</td></tr>`).join('')
+        || '<tr><td colspan="5" class="empty-state">No scripts approved this month.</td></tr>'}</tbody></table></div></div>
+    ${archivedTasks.length ? `<details class="card fold" style="padding:0 18px;"><summary>Tasks of clients you removed (${archivedTasks.length})</summary>
+      ${Object.keys(removed).sort().map(c => `<div class="plan-head">${esc(c)}</div>${removed[c].map(t =>
+        `<div class="work-line"><div style="flex:1;">${esc(t.name)} <span style="color:var(--muted);">· ${esc(t.owner || 'no one')} · ${fmt(t.created_at)}</span></div>${stagePill(t)}</div>`).join('')}`).join('')}
+    </details>` : ''}`;
 }
 
 // The only place clients are added. Task forms pick from this list.
@@ -1946,7 +1953,7 @@ function renderClients() {
         ${published ? `<div style="font-size:11px;color:var(--muted);margin-top:5px;">${published} published</div>` : ''}
       </div>
       ${isManager() ? `<button class="btn btn-sm ${chips ? '' : 'btn-primary'}" onclick="openAddShoot('${c.id}')">📷 Schedule Shoot</button>
-      <button class="btn btn-sm" onclick="openClientAudit('${c.id}')">📊 Audit</button>
+      <button class="btn btn-sm" onclick="openClientAudit('${c.id}')">📈 Report</button>
       <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">✕</button>` : ''}
     </div>`;
   }).join('') || '<div class="empty-state">No clients yet. Add your first one above.</div>';
@@ -1970,7 +1977,7 @@ async function addClient() {
 
 async function deleteClient(id) {
   const c = clients.find(x => x.id === id);
-  if (!c || !confirm(`Remove ${c.name} from the client list?\n\nTheir tasks will move to the Completed Tasks page.`)) return;
+  if (!c || !confirm(`Remove ${c.name} from the client list?\n\nTheir tasks will move to the bottom of the Completed Work page.`)) return;
   if (!(await dbDelete('clients', id))) return;
   clients = clients.filter(x => x.id !== id);
   splitTasksByClient();
@@ -2045,10 +2052,12 @@ function renderClientAudit() {
   if (!auditClient) {
     document.getElementById('ca-weekly').innerHTML = '<div class="empty-state">Add a client on the Clients page first.</div>';
     document.getElementById('ca-reels').innerHTML = '';
+    document.getElementById('ca-now').innerHTML = '';
     document.getElementById('ca-report').innerHTML = '';
     return;
   }
 
+  renderClientNow();
   const todayStr = localDateStr();
   const weekAgo  = localDateStr(new Date(Date.now() - 7 * 86400000));
   const fol   = clientFollowers.filter(f => f.client_name === auditClient).sort((a, b) => a.week_date.localeCompare(b.week_date));
@@ -2100,6 +2109,40 @@ function renderClientAudit() {
   renderClientMonthlyReport();
 }
 
+// Work done for a client in a month, straight from the workflow
+function clientWorkHtml(name, month) {
+  const work  = allWork().filter(t => sameName(t.client, name));
+  const shot  = shoots.filter(s => s.type === 'shoot' && s.status === 'Completed' && sameName(s.client, name) && inMonth(s.date, month));
+  const reels = work.filter(t => shot.some(s => s.id === t.shoot_id)).length;
+  const published = work.filter(t => videoStage(t) === 'Published' && inMonth(publishedDay(t), month)).length;
+  const scripts   = work.filter(t => videoStage(t) === 'Script Approved' && inMonth(dayOf(t.founder_approved_at || expDate(t)), month)).length;
+  return `<div class="metric-grid" style="margin-bottom:14px;">
+    <div class="mcard purple"><div class="mcard-label">Shoots done</div><div class="mcard-val">${shot.length}</div></div>
+    <div class="mcard info"><div class="mcard-label">Reels shot</div><div class="mcard-val">${reels}</div></div>
+    <div class="mcard warning"><div class="mcard-label">Scripts approved</div><div class="mcard-val">${scripts}</div></div>
+    <div class="mcard success"><div class="mcard-label">Videos published</div><div class="mcard-val">${published}</div></div>
+  </div>`;
+}
+
+// Where this client's unfinished videos are right now (not part of the printed report)
+function renderClientNow() {
+  const open = [...tasks, ...posts.filter(p => p.assigned_editor).map(postAsTask)]
+    .filter(t => sameName(t.client, auditClient) && trackerStageOf(t) && trackerStageOf(t) !== 'Published');
+  const missing = missingFromReport();
+  document.getElementById('ca-now').innerHTML = `
+    ${open.map(t => `<div class="work-line" style="flex-wrap:wrap;align-items:center;"><div style="flex:1;min-width:180px;"><strong>${esc(t.name)}</strong> <span style="color:var(--muted);">${t.owner ? '· ' + esc(t.owner) : ''}</span></div>
+      <div style="width:150px;">${stageBar(trackerStageOf(t))}</div><div style="width:135px;"><span class="pill pill-warning">${trackerStageOf(t)}</span></div></div>`).join('') || '<div class="empty-state">Nothing in progress for this client.</div>'}
+    ${missing.length ? `<div class="alert-row" style="align-items:center;"><div style="flex:1;font-size:13px;">${missing.length} published video${missing.length > 1 ? 's are' : ' is'} not in the Reels &amp; Views list.</div>
+      <button class="btn btn-sm btn-primary" onclick="addMissingReels()">Add ${missing.length > 1 ? 'them' : 'it'}</button></div>` : ''}`;
+}
+function missingFromReport() {
+  return tasks.filter(t => sameName(t.client, auditClient) && VIDEO_TYPES.includes(t.type) && videoStage(t) === 'Published' && !clientReels.some(r => r.source_id === t.id));
+}
+async function addMissingReels() {
+  for (const t of missingFromReport()) await addPublishedReelToAudit('tasks', t.id);
+  renderClientAudit();
+}
+
 function renderClientMonthlyReport() {
   const month = document.getElementById('ca-month').value;
   if (!auditClient || !month) return;
@@ -2120,7 +2163,8 @@ function renderClientMonthlyReport() {
   const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
   document.getElementById('ca-report').innerHTML = `
-    <div style="font-size:15px;font-weight:700;margin-bottom:12px;">${auditClient} — ${monthLabel}</div>
+    <div style="font-size:15px;font-weight:700;margin-bottom:12px;">${esc(auditClient)} — ${monthLabel}</div>
+    ${clientWorkHtml(auditClient, month)}
     <div class="metric-grid" style="margin-bottom:14px;">
       <div class="mcard purple"><div class="mcard-label">Followers at end</div><div class="mcard-val">${end ? fmtNum(end.followers) : '—'}</div></div>
       <div class="mcard success"><div class="mcard-label">Followers gained</div><div class="mcard-val">${gain !== null ? changeTag(gain) : '—'}</div><div class="mcard-sub">${start && end && start !== end ? fmtNum(start.followers) + ' → ' + fmtNum(end.followers) : 'need 2+ weekly entries'}</div></div>
@@ -2205,139 +2249,81 @@ async function deleteReel(id) {
 }
 
 // ---- 9. TEAM ----
-function renderTeam() {
-  const members = teamProfiles.filter(p => p.role !== 'owner').map(p => p.name);
-  if (!members.length) {
-    document.getElementById('person-grid').innerHTML = '<div class="empty-state">No team members yet.</div>';
-    document.getElementById('team-monthly-summary').innerHTML = '';
-    document.getElementById('team-daily-output').innerHTML = '';
+// Team Report: "Month" = workload + results from the workflow and attendance, "Daily plan" = one day for everyone
+function setTeamView(view) { teamView = view; teamMonth = ''; teamDay = ''; renderTeam(); }
+function moveTeam(step) {
+  if (teamView === 'day') teamDay = shiftDay(teamDay, step);
+  else teamMonth = shiftMonth(teamMonth, step);
+  renderTeam();
+}
+
+async function renderTeam() {
+  const today = localDateStr();
+  const isDay = teamView === 'day';
+  const day   = teamDay || today;
+  const month = teamMonth || today.slice(0, 7);
+  const body  = document.getElementById('team-body');
+  document.getElementById('tm-month').className = `btn btn-sm ${isDay ? '' : 'btn-primary'}`;
+  document.getElementById('tm-day').className   = `btn btn-sm ${isDay ? 'btn-primary' : ''}`;
+  document.getElementById('tm-label').textContent = isDay ? (day === today ? 'Today, ' : '') + fmt(day) : fmtMonth(month);
+  document.getElementById('tm-next').disabled = isDay ? day >= today : month >= today.slice(0, 7);
+
+  // Attendance and plans for that day or month
+  const [y, m] = month.split('-').map(Number);
+  const from = isDay ? day : `${month}-01`;
+  const to   = isDay ? day : `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+  const wanted = teamView + from;
+  body.dataset.wanted = wanted;
+  const { data, error } = await sb.from('daily_updates').select('*').gte('update_date', from).lte('update_date', to);
+  if (body.dataset.wanted !== wanted) return; // they clicked something else while this was loading
+  if (error) { body.innerHTML = `<div class="empty-state">Could not load: ${esc(error.message)}</div>`; return; }
+
+  const people = teamProfiles.filter(p => p.role !== 'owner');
+  if (!people.length) { body.innerHTML = '<div class="empty-state">No team members yet.</div>'; return; }
+  if (isDay) {
+    body.innerHTML = dayPerfHtml(people.map(p => p.name), day, (name, d) => data.find(r => r.member_name === name && r.update_date === d));
     return;
   }
 
-  // ---- Monthly Summary ----
-  const now      = new Date();
-  const monthPfx = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
-  const todayStr = now.toISOString().split('T')[0];
-  const monthLabel = now.toLocaleDateString('en-IN', { month: 'long' });
+  const work = allWork(), pendingAll = pendingItems();
+  const rows = people.map(p => {
+    const mine     = work.filter(t => sameName(t.owner, p.name));
+    const pending  = pendingAll.filter(t => sameName(t.owner, p.name));
+    const finished = mine.filter(t => t.status === 'Exported' && inMonth(dayOf(expDate(t)), month));
+    const dated    = finished.filter(t => t.deadline);
+    const days     = data.filter(r => r.member_name === p.name && r.morning_done);
+    return {
+      ...p, pending, finished,
+      overdue:  pending.filter(t => t.deadline && daysDiff(t.deadline) < 0).length,
+      changes:  pending.filter(changesAsked).length,
+      onTime:   dated.length ? Math.round(100 * dated.filter(t => dayOf(expDate(t)) <= t.deadline).length / dated.length) + '%' : '—',
+      present:  days.length,
+      late:     days.filter(r => isLateCheckIn(r.checked_in_at)).length,
+    };
+  }).sort((a, b) => b.finished.length - a.finished.length);
+  const total = f => rows.reduce((sum, r) => sum + f(r), 0);
+  const red = n => `<td style="font-weight:700;${n ? 'color:var(--danger);' : 'color:var(--muted);'}">${n}</td>`;
+  const roleName = { editor: 'Editor', manager: 'Manager', content: 'Writer' };
+  const line = (t, right) => `<div class="work-line"><div style="flex:1;min-width:0;">${esc(t.client)} — ${esc(t.name)}</div>${right}</div>`;
 
-  const teamMonthExp = tasks.filter(t => t.status === 'Exported' && expDate(t).startsWith(monthPfx)).length
-    + posts.filter(p => p.caption_status === 'Exported' && expDate(p).startsWith(monthPfx)).length;
-  const teamMonthCap = tasks.filter(t => (t.status === 'Sent for Caption' || t.status === 'Exported') && expDate(t).startsWith(monthPfx)).length;
-
-  document.getElementById('team-monthly-summary').innerHTML = `
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;align-items:stretch;">
-      <div class="mcard success" style="min-width:130px;">
-        <div class="mcard-label">Team Exported (${monthLabel})</div>
-        <div class="mcard-val">${teamMonthExp}</div>
-        <div class="mcard-sub">${teamMonthCap} sent for caption</div>
-      </div>
-      ${members.map(m => {
-        const mLow = m.trim().toLowerCase();
-        const exp  = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Exported' && expDate(t).startsWith(monthPfx)).length
-                   + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(monthPfx)).length;
-        const cap  = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && (t.status === 'Sent for Caption' || t.status === 'Exported') && expDate(t).startsWith(monthPfx)).length;
-        return `<div class="mcard info" style="min-width:130px;">
-          <div class="mcard-label">${memberEmoji(m)} ${m}</div>
-          <div class="mcard-val">${exp}</div>
-          <div class="mcard-sub">${cap ? `${cap} for caption` : 'exported this month'}</div>
-        </div>`;
-      }).join('')}
-    </div>`;
-
-  // ---- Daily Output ----
-  document.getElementById('team-daily-output').innerHTML = `
-    <div class="card" style="margin-bottom:16px;">
-      <div class="card-header"><span class="card-title">📊 Daily Output — Today</span></div>
-      <div class="card-body" style="padding:0;">
-        <table style="width:100%;border-collapse:collapse;">
-          <thead><tr>
-            <th style="text-align:left;padding:10px 14px;font-size:12px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--border);">Editor</th>
-            <th style="text-align:center;padding:10px 14px;font-size:12px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--border);">Exported Today</th>
-            <th style="text-align:center;padding:10px 14px;font-size:12px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--border);">Sent for Caption</th>
-            <th style="text-align:center;padding:10px 14px;font-size:12px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--border);">Active</th>
-          </tr></thead>
-          <tbody>
-            ${members.map(m => {
-              const mLow     = m.trim().toLowerCase();
-              const expToday = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Exported' && expDate(t).startsWith(todayStr)).length
-                             + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Exported' && expDate(p).startsWith(todayStr)).length;
-              const capToday = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status === 'Sent for Caption' && expDate(t).startsWith(todayStr)).length
-                             + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && p.caption_status === 'Sent for Caption' && expDate(p).startsWith(todayStr)).length;
-              const active   = tasks.filter(t => t.owner?.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done).length
-                             + posts.filter(p => p.assigned_editor?.trim().toLowerCase() === mLow && captionToStatus(p.caption_status) !== 'Exported').length;
-              return `<tr style="border-top:1px solid var(--border);">
-                <td style="padding:10px 14px;">${avBadge(m)}</td>
-                <td style="text-align:center;padding:10px 14px;font-size:16px;font-weight:700;color:${expToday ? '#10b981' : 'var(--muted)'};">${expToday}</td>
-                <td style="text-align:center;padding:10px 14px;font-size:16px;font-weight:700;color:${capToday ? 'var(--warning)' : 'var(--muted)'};">${capToday}</td>
-                <td style="text-align:center;padding:10px 14px;font-size:16px;font-weight:700;">${active}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
-
-  document.getElementById('person-grid').innerHTML = members.map(m => {
-    const mLow     = m.trim().toLowerCase();
-    const mt       = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && t.status !== 'Exported' && !t.done);
-    const mp       = posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow && captionToStatus(p.caption_status) !== 'Exported');
-    const active   = mt.length + mp.length;
-    const ov       = mt.filter(t => daysDiff(t.deadline) < 0).length
-                   + mp.filter(p => daysDiff(p.date) < 0).length;
-    // Exported count — this month only
-    const done     = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && (t.done || t.status === 'Exported') && expDate(t).startsWith(monthPfx)).length
-                   + posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow && captionToStatus(p.caption_status) === 'Exported' && expDate(p).startsWith(monthPfx)).length;
-    const caption  = mt.filter(t => t.status === 'Sent for Caption').length
-                   + mp.filter(p => captionToStatus(p.caption_status) === 'Sent for Caption').length;
-    return `<div class="person-card" onclick="showTeamDetail('${m}')">
-      <div class="person-header">
-        <div class="person-avatar" style="background:${memberBg(m)};color:${memberFg(m)};">${memberEmoji(m)}</div>
-        <div><div class="person-name">${m}</div><div class="person-role">${ROLES[m] || (teamProfiles.find(p => p.name === m)?.role || '')}</div></div>
-      </div>
-      <div class="person-stats">
-        <div class="pstat"><div class="pstat-val">${active}</div><div class="pstat-label">Active</div></div>
-        <div class="pstat"><div class="pstat-val" style="${ov ? 'color:var(--danger)' : ''}">${ov}</div><div class="pstat-label">Overdue</div></div>
-        <div class="pstat"><div class="pstat-val" style="color:var(--success);">${done}</div><div class="pstat-label">Exported (${monthLabel})</div></div>
-        <div class="pstat"><div class="pstat-val" style="${caption ? 'color:var(--warning)' : ''}">${caption}</div><div class="pstat-label">For Caption</div></div>
-      </div></div>`;
-  }).join('');
-}
-
-function showTeamDetail(m) {
-  const card = document.getElementById('team-detail-card');
-  card.style.display = 'block';
-  const now      = new Date();
-  const monthPfx = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
-  const monthLabel = now.toLocaleDateString('en-IN', { month: 'long' });
-  document.getElementById('team-detail-name').textContent = `${memberEmoji(m)} ${m} — ${monthLabel}`;
-
-  // This month only: unfinished work + work exported this month (older exported work is hidden)
-  const thisMonth = item => item.status === 'Exported' || item.done ? expDate(item).startsWith(monthPfx) : true;
-  const mLow = m.trim().toLowerCase();
-  const taskRows = tasks.filter(t => t.owner && t.owner.trim().toLowerCase() === mLow && thisMonth(t)).map(t =>
-    `<tr>
-      <td style="font-weight:600;">${t.client}</td>
-      <td>${t.name}</td>
-      <td>${statusPill(t.status || 'Active')}</td>
-      <td>${t.status === 'Exported' ? '—' : ddPill(t.deadline)}</td>
-      <td style="font-size:11px;color:var(--muted);">${t.next_step || ''}</td>
-    </tr>`
-  );
-  const postRows = posts.filter(p => p.assigned_editor && p.assigned_editor.trim().toLowerCase() === mLow
-      && thisMonth({ status: captionToStatus(p.caption_status), status_updated_at: p.status_updated_at, created_at: p.created_at })).map(p =>
-    `<tr>
-      <td style="font-weight:600;">${p.client}</td>
-      <td>${(p.content_type || 'Post') + ' 📅'}</td>
-      <td>${statusPill(captionToStatus(p.caption_status))}</td>
-      <td>${p.caption_status === 'Exported' ? '—' : ddPill(p.date)}</td>
-      <td style="font-size:11px;color:var(--muted);">${p.platform || ''}</td>
-    </tr>`
-  );
-  const allRows = [...taskRows, ...postRows];
-
-  document.getElementById('team-detail-body').innerHTML = allRows.join('') ||
-    `<tr><td colspan="5" class="empty-state">No tasks this month.</td></tr>`;
-  card.scrollIntoView({ behavior: 'smooth' });
+  body.innerHTML = `
+    <div class="metric-grid">
+      <div class="mcard success"><div class="mcard-label">Finished this month</div><div class="mcard-val">${total(r => r.finished.length)}</div><div class="mcard-sub">sent to Shanjeev</div></div>
+      <div class="mcard info"><div class="mcard-label">Pending now</div><div class="mcard-val">${total(r => r.pending.length)}</div></div>
+      <div class="mcard danger"><div class="mcard-label">Overdue now</div><div class="mcard-val">${total(r => r.overdue)}</div></div>
+      <div class="mcard warning"><div class="mcard-label">Changes to fix now</div><div class="mcard-val">${total(r => r.changes)}</div></div>
+    </div>
+    <div class="card"><div class="tbl-wrap"><table>
+      <thead><tr><th>Person</th><th>Finished</th><th>Met Deadline</th><th>Pending Now</th><th>Overdue Now</th><th>Changes Now</th><th>Days Present</th><th>Late Days</th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td style="font-weight:600;">${avBadge(r.name)}<div style="font-size:11px;color:var(--muted);font-weight:400;">${roleName[r.role] || esc(r.role)}</div></td>
+        <td style="font-weight:800;font-size:15px;color:var(--success);">${r.finished.length}</td><td style="font-weight:700;">${r.onTime}</td>
+        <td>${r.pending.length}</td>${red(r.overdue)}${red(r.changes)}<td>${r.present}</td>${red(r.late)}</tr>`).join('')}</tbody>
+    </table></div></div>
+    ${rows.filter(r => r.pending.length || r.finished.length).map(r => `<details class="card fold" style="padding:0 18px;"><summary>${esc(r.name)} — ${r.pending.length} pending, ${r.finished.length} finished</summary>
+      ${r.pending.length ? `<div class="plan-head">Pending now</div>${r.pending.map(t => line(t, editStatusPill(t, t.caption_done) + ' ' + ddPill(t.deadline))).join('')}` : ''}
+      ${r.finished.length ? `<div class="plan-head">Finished in ${fmtMonth(month)}</div>${r.finished.map(t => line(t, `<span style="font-size:12px;color:var(--muted);">${fmt(expDate(t))}</span> ${stagePill(t)}`)).join('')}` : ''}
+      <div style="height:12px;"></div></details>`).join('')}`;
 }
 
 
@@ -2437,198 +2423,72 @@ async function deleteShoot(id) { await dbDelete('shoots', id); shoots = shoots.f
 async function deletePost(id)  { await dbDelete('posts',  id); posts  = posts.filter(p  => p.id !== id); renderPostCal(); }
 
 
-// ---- 12. PIPELINE ----
+// ---- 12. CONTENT TRACKER ----
+// Every video and where it is in the workflow. Nothing is typed in here — it follows the workflow.
+const TRACKER_STAGES = ['To Assign', 'Editing', 'Sent for Caption', 'Shanjeev Approval', 'Client Approval', 'Posting Schedule', 'Published'];
 
-// Derive status from old boolean columns if content_status isn't set
-function getContentStatus(p) {
-  if (p.content_status) return p.content_status;
-  if (p.scheduled) return 'Scheduled';
-  if (p.caption)   return 'Caption Ready';
-  if (p.approved)  return 'Approved';
-  if (p.qc)        return 'QC Done';
-  if (p.edit)      return 'Edit Done';
-  if (p.shot)      return 'Shot Done';
-  return 'Planned';
+function trackerStageOf(t) {
+  if (isScript(t)) return '';
+  return videoStage(t) || (isInEditing(t) ? 'Editing' : ''); // older tasks with an old-style status count as editing
 }
 
-function contentStatusPill(s) {
-  const map = {
-    'Planned':          'pill-neutral',
-    'Script Ready':     'pill-info',
-    'Shot Pending':     'pill-warning',
-    'Shot Done':        'pill-info',
-    'Edit Pending':     'pill-warning',
-    'Edit Done':        'pill-info',
-    'QC Pending':       'pill-warning',
-    'QC Done':          'pill-info',
-    'Approval Pending': 'pill-warning',
-    'Approved':         'pill-success',
-    'Caption Ready':    'pill-info',
-    'Scheduled':        'pill-success',
-    'Posted':           'pill-success',
-  };
-  return `<span class="pill ${map[s] || 'pill-neutral'}">${s || 'Planned'}</span>`;
+// Small bar with one block per stage
+function stageBar(stage) {
+  const at = TRACKER_STAGES.indexOf(stage);
+  return `<div class="stage-bar" title="${stage}">${TRACKER_STAGES.map((s, i) => `<span class="${i < at || stage === 'Published' ? 'done' : i === at ? 'now' : ''}"></span>`).join('')}</div>`;
 }
 
-async function updateContentStatus(id, status) {
-  const updates = { content_status: status };
-  if (status === 'Posted') updates.posted_date = new Date().toISOString().split('T')[0];
-  await dbUpdate('pipeline', id, updates);
-  pipeline = pipeline.map(p => p.id === id ? { ...p, ...updates } : p);
-  renderPipeline();
-}
-
-function showClientPipeline(client) {
-  const items = pipeline.filter(p => p.client === client);
-  document.getElementById('client-pipeline-name').textContent = client + ' — Content Pipeline';
-  const rows = items.map(p => {
-    const status = getContentStatus(p);
-    return `<tr>
-      <td style="font-weight:600;">${p.content_title || '—'}</td>
-      <td>${contentStatusPill(status)}</td>
-      <td>${p.platform || '—'}</td>
-      <td>${fmt(p.planned_date)}</td>
-      <td>${fmt(p.posted_date)}</td>
-      <td>
-        <select onchange="updateContentStatus('${p.id}', this.value)" style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--border);">
-          ${CONTENT_STATUSES.map(s => `<option value="${s}" ${s === status ? 'selected' : ''}>${s}</option>`).join('')}
-        </select>
-      </td>
-      <td><button class="btn btn-sm btn-danger" onclick="deletePL('${p.id}')">✕</button></td>
-    </tr>`;
-  }).join('') || `<tr><td colspan="7" class="empty-state">No items for this client.</td></tr>`;
-  document.getElementById('client-pipeline-body').innerHTML = `
-    <div style="overflow-x:auto;">
-      <table>
-        <thead><tr><th>Content</th><th>Status</th><th>Platform</th><th>Planned</th><th>Posted</th><th>Update</th><th></th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
-  document.getElementById('pipeline-client-detail').style.display = 'block';
-  document.getElementById('pipeline-client-detail').scrollIntoView({ behavior: 'smooth' });
-}
-
-function plMonthPrev() {
-  const [y, m] = pipelineMonth.split('-').map(Number);
-  pipelineMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
-  renderPipeline();
-}
-function plMonthNext() {
-  const [y, m] = pipelineMonth.split('-').map(Number);
-  pipelineMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
-  renderPipeline();
-}
+function moveTracker(step) { trackerMonth = shiftMonth(trackerMonth, step); renderPipeline(); }
+function setTrackerStage(stage) { trackerStage = trackerStage === stage ? '' : stage; renderPipeline(); }
 
 function renderPipeline() {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const thisMonth = localDateStr().slice(0, 7);
+  const month = trackerMonth || thisMonth;
+  document.getElementById('pl-month-label').textContent = fmtMonth(month);
 
-  // Month label
-  const [my, mm] = pipelineMonth.split('-').map(Number);
-  const monthLabel = new Date(Date.UTC(my, mm - 1, 1)).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  const mlEl = document.getElementById('pl-month-label');
-  if (mlEl) mlEl.textContent = monthLabel;
+  // A video belongs to the month of its publish date, or its deadline if it has no date yet.
+  // This month also shows anything unfinished from earlier months.
+  let items = [...tasks, ...posts.filter(p => p.assigned_editor).map(p => ({ ...postAsTask(p), scheduled_upload_date: p.scheduled_upload_date }))]
+    .map(t => ({ ...t, stage: trackerStageOf(t), day: dayOf(t.scheduled_upload_date || t.deadline || t.created_at) }))
+    .filter(t => t.stage && (inMonth(t.day, month) || (month === thisMonth && t.stage !== 'Published' && t.day < month)));
 
-  // Client filter
-  const clientFilter = document.getElementById('pl-filter-client');
-  if (clientFilter) {
-    // Only clients that have posts in the month being viewed
-    const clients = [...new Set(pipeline.filter(p => (p.planned_date || '').startsWith(pipelineMonth)).map(p => p.client))].sort();
-    const cur = clientFilter.value;
-    clientFilter.innerHTML = '<option value="">All Clients</option>' +
-      clients.map(c => `<option value="${c}" ${c === cur ? 'selected' : ''}>${c}</option>`).join('');
-  }
-  const filterClient = clientFilter ? clientFilter.value : '';
+  const sel = document.getElementById('pl-filter-client'), cur = sel.value;
+  const brands = [...new Set(items.map(t => (t.client || '').trim()))].sort();
+  sel.innerHTML = '<option value="">All brands</option>' + brands.map(b => `<option value="${esc(b)}" ${b === cur ? 'selected' : ''}>${esc(b)}</option>`).join('');
+  if (sel.value) items = items.filter(t => sameName(t.client, sel.value));
 
-  // Filter to month + client
-  let items = pipeline.filter(p => (p.planned_date || '').startsWith(pipelineMonth));
-  if (filterClient) items = items.filter(p => p.client === filterClient);
+  const chips = TRACKER_STAGES.map(s => `<button class="chip ${trackerStage === s ? 'on' : ''}" onclick="setTrackerStage('${s}')">${s} <b>${items.filter(t => t.stage === s).length}</b></button>`).join('');
+  const shown = brands.filter(b => !sel.value || sameName(b, sel.value)).map(b => {
+    const all  = items.filter(t => (t.client || '').trim() === b);
+    const list = all.filter(t => !trackerStage || t.stage === trackerStage).sort((x, y) => x.day.localeCompare(y.day));
+    if (!list.length) return '';
+    const done = all.filter(t => t.stage === 'Published').length;
+    return `<div class="card">
+      <div class="card-header"><span class="card-title">${esc(b)}</span><span class="pill ${done === all.length ? 'pill-success' : 'pill-neutral'}">${done} of ${all.length} published</span></div>
+      <div class="tbl-wrap"><table><thead><tr><th style="width:28%;">Video</th><th>Editor</th><th style="width:170px;">Progress</th><th>Stage</th><th>Due / Publish date</th></tr></thead>
+      <tbody>${list.map(t => `<tr>
+        <td style="font-weight:600;">${esc(t.name)}</td><td>${avBadge(t.owner)}</td><td>${stageBar(t.stage)}</td>
+        <td><span class="pill ${t.stage === 'Published' ? 'pill-success' : t.stage === 'Posting Schedule' ? 'pill-info' : 'pill-warning'}">${t.stage}</span>${changesAsked(t) && isInEditing(t) ? ' <span class="pill pill-danger">Changes needed</span>' : ''}</td>
+        <td>${t.scheduled_upload_date ? `<span style="font-size:12px;">${t.stage === 'Published' ? 'Published' : 'Publish'} ${fmt(t.scheduled_upload_date)}</span>`
+          : isInEditing(t) || t.stage === 'To Assign' ? ddPill(t.deadline) : `<span style="font-size:12px;color:var(--muted);">${fmt(t.deadline)}</span>`}</td>
+      </tr>`).join('')}</tbody></table></div></div>`;
+  }).join('');
 
-  const isReel = p => /reel|short/i.test(p.content_title || '') || /reel|short/i.test(p.platform || '') || /reel|short/i.test(p.content_type || '');
+  // Entries typed in by hand before the workflow existed
+  const old = pipeline.filter(p => !p.task_id && inMonth(p.planned_date, month) && (!sel.value || sameName(p.client, sel.value)));
+  const flag = (p, field, label) => `<button class="chip ${p[field] ? 'on' : ''}" onclick="togglePipelineFlag('${p.id}','${field}')">${p[field] ? '✓ ' : ''}${label}</button>`;
+  const oldHtml = old.length ? `<details class="card fold" style="padding:0 18px;"><summary>Older entries typed in by hand (${old.length})</summary>
+    ${old.map(p => `<div class="work-line" style="flex-wrap:wrap;"><div style="flex:1;min-width:180px;"><strong>${esc(p.client)}</strong> — ${esc(p.content_title || '—')} · ${fmt(p.planned_date)}</div>
+      ${flag(p, 'is_exported', 'Exported')}${flag(p, 'client_approved', 'Client OK')}${flag(p, 'is_posted', 'Posted')}
+      ${currentProfile?.role === 'owner' ? `<button class="btn btn-sm btn-danger" onclick="deletePL('${p.id}')">✕</button>` : ''}</div>`).join('')}</details>` : '';
 
-  // Split today vs rest
-  const todayItems = items.filter(p => p.planned_date === todayStr)
-    .sort((a, b) => (isReel(b) ? 1 : 0) - (isReel(a) ? 1 : 0) || (a.client || '').localeCompare(b.client || ''));
-
-  const restItems = items.filter(p => p.planned_date !== todayStr)
-    .sort((a, b) => {
-      if (!a.is_posted && b.is_posted) return -1;
-      if (a.is_posted && !b.is_posted) return 1;
-      return (a.planned_date || '').localeCompare(b.planned_date || '');
-    });
-
-  const toggleBtn = (p, field, label, icon, col) => {
-    const on = !!p[field];
-    return `<button onclick="togglePipelineFlag('${p.id}','${field}')"
-      style="padding:5px 11px;border-radius:20px;border:1.5px solid ${on ? col : 'var(--border)'};
-      background:${on ? col : 'transparent'};color:${on ? '#fff' : 'var(--muted)'};
-      font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;transition:all 0.15s;">
-      ${icon} ${label}</button>`;
-  };
-
-  const renderRow = (p, isToday) => {
-    const isPast = p.planned_date && p.planned_date < todayStr && !p.is_posted;
-    const dateLabel = p.planned_date
-      ? new Date(p.planned_date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-      : '—';
-    const dateBg   = isToday ? '#ede9fe' : isPast ? '#fef2f2' : '#f9fafb';
-    const dateTxt  = isToday ? 'var(--p700)' : isPast ? 'var(--danger)' : 'var(--muted)';
-    const rowBg    = isToday ? '#faf8ff' : p.is_posted ? '#f0fdf4' : 'transparent';
-
-    return `<div style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border);background:${rowBg};flex-wrap:wrap;">
-      <div style="flex-shrink:0;width:52px;text-align:center;padding:4px 6px;border-radius:8px;background:${dateBg};">
-        <div style="font-size:11px;font-weight:700;color:${dateTxt};">${isToday ? 'TODAY' : dateLabel}</div>
-        ${isReel(p) ? '<div style="font-size:9px;background:#ede9fe;color:var(--p700);padding:1px 5px;border-radius:10px;margin-top:2px;font-weight:700;">REEL</div>' : ''}
-      </div>
-      <div style="flex:1;min-width:100px;">
-        <div style="font-size:13px;font-weight:600;">${p.client}</div>
-        <div style="font-size:11px;color:var(--muted);">${p.content_title || '—'} · ${p.platform || '—'}</div>
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        ${toggleBtn(p, 'is_exported',    'Exported',   '🎬', '#10b981')}
-        ${toggleBtn(p, 'client_approved','Client OK',  '✅', '#7c3aed')}
-        ${toggleBtn(p, 'is_posted',      'Posted',     '📤', '#2563eb')}
-      </div>
-      ${currentProfile?.role === 'owner'
-        ? `<button onclick="deletePL('${p.id}')" style="color:var(--muted);background:none;border:none;cursor:pointer;font-size:18px;line-height:1;padding:0 2px;">×</button>`
-        : ''}
-    </div>`;
-  };
-
-  let html = '';
-
-  if (todayItems.length) {
-    const todayHeading = new Date(todayStr + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
-    html += `<div class="card" style="margin-bottom:16px;border:2px solid var(--p300);">
-      <div class="card-header" style="background:var(--p50);">
-        <span class="card-title" style="color:var(--p700);">📅 Today — ${todayHeading}</span>
-        <span class="pill pill-neutral">${todayItems.length} post${todayItems.length > 1 ? 's' : ''}</span>
-      </div>
-      ${todayItems.map(p => renderRow(p, true)).join('')}
-    </div>`;
-  }
-
-  if (restItems.length) {
-    html += `<div class="card" style="padding:0;">
-      <div class="card-header">
-        <span class="card-title">📆 ${monthLabel}</span>
-        <span class="pill pill-neutral">${restItems.length} post${restItems.length > 1 ? 's' : ''}</span>
-      </div>
-      ${restItems.map(p => renderRow(p, false)).join('')}
-    </div>`;
-  }
-
-  if (!html) {
-    html = `<div class="card"><div class="card-body"><div class="empty-state">No content scheduled for ${monthLabel}.</div></div></div>`;
-  }
-
-  document.getElementById('pipeline-body').innerHTML = html;
+  document.getElementById('pipeline-body').innerHTML = `<div class="btn-row" style="gap:6px;margin-bottom:16px;">${chips}</div>`
+    + (shown || `<div class="card"><div class="empty-state">No videos ${trackerStage ? `in "${trackerStage}"` : ''} for ${fmtMonth(month)}.</div></div>`) + oldHtml;
 }
 
 async function togglePipelineFlag(id, field) {
   const item = pipeline.find(p => p.id === id);
   if (!item) return;
-  // Reels that came from a shoot update here by themselves
-  if (item.task_id && tasks.some(t => t.id === item.task_id && t.shoot_id)) { toast('This updates automatically from the Post Calendar.'); return; }
   const newVal = !item[field];
   const updates = { [field]: newVal };
   if (field === 'is_posted') updates.posted_date = newVal ? new Date().toISOString().split('T')[0] : null;
@@ -2795,20 +2655,6 @@ async function saveTask() {
   if (saved) {
     tasks.unshift(saved);
 
-    // Auto-link video tasks to the pipeline
-    if (VIDEO_TYPES.includes(row.type)) {
-      const plRow = {
-        client:         row.client,
-        content_title:  row.name,
-        content_status: 'Planned',
-        platform:       null,
-        planned_date:   row.deadline || null,
-        task_id:        saved.id,
-      };
-      const plSaved = await dbInsert('pipeline', plRow, true);
-      if (plSaved) { pipeline.push(plSaved); toast('Task saved & added to pipeline!'); }
-    }
-
     closeModal('modal-task');
     ['t-client','t-name','t-blocker','t-next','t-deadline'].forEach(i => document.getElementById(i).value = '');
     // Use setTimeout to let modal close animation finish before re-rendering
@@ -2917,21 +2763,6 @@ async function savePost() {
     if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
     if (saved) { posts.push(saved); closeModal('modal-post'); renderPostCal(); }
   }
-}
-
-async function savePipeline() {
-  const client       = document.getElementById('pl-client').value.trim();
-  const contentTitle = document.getElementById('pl-content-title').value.trim();
-  if (!client || !contentTitle) { toast('Client and content title required.'); return; }
-  const row = {
-    client,
-    content_title:  contentTitle,
-    platform:       document.getElementById('pl-platform').value,
-    planned_date:   document.getElementById('pl-planned-date').value || null,
-    content_status: document.getElementById('pl-content-status').value || 'Planned',
-  };
-  const saved = await dbInsert('pipeline', row);
-  if (saved) { pipeline.push(saved); closeModal('modal-pipeline'); renderPipeline(); }
 }
 
 async function savePayment() {
@@ -3666,14 +3497,18 @@ let perfMonth = '';    // YYYY-MM, empty = this month
 
 function setPerfView(view) { perfView = view; renderDailyPerf(); }
 function movePerf(step) {
-  if (perfView === 'day') {
-    const [y, m, d] = (perfDay || localDateStr()).split('-').map(Number);
-    perfDay = localDateStr(new Date(y, m - 1, d + step));
-  } else {
-    const [y, m] = (perfMonth || localDateStr().slice(0, 7)).split('-').map(Number);
-    perfMonth = localDateStr(new Date(y, m - 1 + step, 1)).slice(0, 7);
-  }
+  if (perfView === 'day') perfDay = shiftDay(perfDay, step);
+  else perfMonth = shiftMonth(perfMonth, step);
   renderDailyPerf();
+}
+// Date + or - some days / months. Empty means today / this month.
+function shiftDay(day, step) {
+  const [y, m, d] = (day || localDateStr()).split('-').map(Number);
+  return localDateStr(new Date(y, m - 1, d + step));
+}
+function shiftMonth(month, step) {
+  const [y, m] = (month || localDateStr().slice(0, 7)).split('-').map(Number);
+  return localDateStr(new Date(y, m - 1 + step, 1)).slice(0, 7);
 }
 
 // Everything one person did on one day: the reels they picked + any others they finished
@@ -3749,7 +3584,7 @@ function dayPerfHtml(people, day, recOf) {
       <div class="card-header"><span style="font-size:14px;font-weight:700;">${avBadge(name)}</span>${rec?.is_shoot_day ? '<span class="pill pill-success">🎬 Shoot day</span>' : sum.pill}</div>
       <div class="card-body">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;">
-          <strong>${sum.finished} reel${sum.finished === 1 ? '' : 's'} finished</strong>
+          <strong>${sum.finished} finished</strong>
           ${rec?.morning_done ? checkInPill(rec.checked_in_at) : '<span class="pill pill-danger">No morning plan</span>'}
         </div>
         ${group('Before lunch', work.filter(w => w.section === 'before'))}
@@ -4765,110 +4600,6 @@ async function renderAttendanceReport() {
       </div>
     </div>`;
 }
-
-// ---- TEAM DAILY ----
-
-function teamDailyPrev() {
-  const [y, mo, day] = teamDailyViewDate.split('-').map(Number);
-  teamDailyViewDate = new Date(Date.UTC(y, mo - 1, day - 1)).toISOString().split('T')[0];
-  renderTeamDaily();
-}
-function teamDailyNext() {
-  const [y, mo, day] = teamDailyViewDate.split('-').map(Number);
-  teamDailyViewDate = new Date(Date.UTC(y, mo - 1, day + 1)).toISOString().split('T')[0];
-  renderTeamDaily();
-}
-
-async function renderTeamDaily() {
-  const label = new Date(teamDailyViewDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
-  document.getElementById('team-daily-label').textContent = label;
-
-  // Fetch records for this date fresh from DB
-  const { data } = await sb.from('daily_updates').select('*').eq('update_date', teamDailyViewDate);
-  const records = data || [];
-
-  const members = teamProfiles.filter(p => p.role !== 'owner').map(p => p.name);
-  if (!members.length) {
-    document.getElementById('team-daily-body').innerHTML = '<div class="empty-state">No team members yet.</div>';
-    return;
-  }
-
-  function statusIcon(s) {
-    if (s === 'completed')  return '✅';
-    if (s === 'in_progress') return '🔄';
-    if (s === 'not_done')   return '❌';
-    return '<span style="color:var(--muted);">⏳</span>';
-  }
-
-  const rows = members.map(name => {
-    const rec = records.find(r => r.member_name === name);
-    const safeId = name.replace(/\s+/g,'_');
-
-    if (!rec || !rec.morning_done) {
-      return `<tr>
-        <td style="font-weight:600;">${name}</td>
-        <td><span class="pill pill-danger">Not filed</span></td>
-        <td colspan="6" style="color:var(--muted);font-size:12px;">No morning plan submitted</td>
-      </tr>`;
-    }
-
-    const before = rec.before_lunch || [];
-    const after  = rec.after_lunch  || [];
-    const all    = [...before, ...after];
-    const comp   = all.filter(t => t.status === 'completed').length;
-    const inprog = all.filter(t => t.status === 'in_progress').length;
-    const notdone= all.filter(t => t.status === 'not_done').length;
-
-    const detailHtml = `
-      <tr id="detail-${safeId}" style="display:none;background:var(--bg);">
-        <td colspan="8" style="padding:12px 16px;">
-          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Before Lunch</div>
-          ${before.map(t => `<div style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:13px;">
-            <span>${statusIcon(t.status)}</span>
-            <span style="flex:1;">${t.task}</span>
-            ${t.reason ? `<span style="font-size:11px;color:var(--muted);font-style:italic;">← ${t.reason}</span>` : ''}
-          </div>`).join('') || '<div style="color:var(--muted);font-size:12px;">None</div>'}
-          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin:12px 0 6px;">After Lunch</div>
-          ${after.map(t => `<div style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:13px;">
-            <span>${statusIcon(t.status)}</span>
-            <span style="flex:1;">${t.task}</span>
-            ${t.reason ? `<span style="font-size:11px;color:var(--muted);font-style:italic;">← ${t.reason}</span>` : ''}
-          </div>`).join('') || '<div style="color:var(--muted);font-size:12px;">None</div>'}
-        </td>
-      </tr>`;
-
-    return `<tr onclick="toggleDailyDetail('${safeId}')" style="cursor:pointer;">
-      <td style="font-weight:600;">${name}<div style="margin-top:3px;">${checkInPill(rec.checked_in_at)}</div></td>
-      <td><span class="pill pill-success">Filed ✓</span></td>
-      <td>${before.length}</td>
-      <td>${after.length}</td>
-      <td style="color:var(--success);font-weight:700;">${comp}</td>
-      <td style="color:var(--warning);font-weight:700;">${inprog}</td>
-      <td style="color:var(--danger);font-weight:700;">${notdone}</td>
-      <td>${rec.eod_done ? '<span class="pill pill-success">Done</span>' : '<span class="pill pill-neutral">Pending</span>'}</td>
-    </tr>${detailHtml}`;
-  }).join('');
-
-  document.getElementById('team-daily-body').innerHTML = `
-    <div class="card">
-      <div class="card-body" style="padding:0;overflow-x:auto;">
-        <table class="tbl">
-          <thead><tr>
-            <th>Member</th><th>Filed?</th><th>Before Lunch</th><th>After Lunch</th>
-            <th>✅ Done</th><th>🔄 In Progress</th><th>❌ Not Done</th><th>EOD</th>
-          </tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-      <div style="padding:10px 16px;font-size:12px;color:var(--muted);">Click a row to see task details.</div>
-    </div>`;
-}
-
-function toggleDailyDetail(safeId) {
-  const row = document.getElementById('detail-' + safeId);
-  if (row) row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
-}
-
 
 // ---- 18. EXPENSES ----
 
