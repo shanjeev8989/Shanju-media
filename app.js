@@ -1704,6 +1704,7 @@ function renderReelPool() {
       <td>${ddPill(t.deadline)}</td>
       <td>${t.owner ? editStatusPill(t, t.caption_done) : '<span class="pill pill-warning">To assign</span>'}</td>
       <td>${isManager() && !t._isPost ? assignSelect(t) : t.owner ? avBadge(t.owner) : '—'}</td>
+      ${isManager() ? `<td><button class="btn btn-sm" onclick="removeReel('${t._isPost ? 'posts' : 'tasks'}','${t.id}')">🗑 Remove</button></td>` : ''}
     </tr>`;
 
   document.getElementById('reel-pool-body').innerHTML = clients
@@ -1720,10 +1721,24 @@ function renderReelPool() {
         </div>
       </div>
       ${wait.length || edit.length ? `<div class="tbl-wrap"><table>
-        <thead><tr><th style="width:26%;">Reel</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th>Status</th><th>Editor</th></tr></thead>
+        <thead><tr><th style="width:26%;">Reel</th><th>Type</th><th>Shoot Date</th><th>Deadline</th><th>Status</th><th>Editor</th>${isManager() ? '<th></th>' : ''}</tr></thead>
         <tbody>${[...wait, ...edit].map(row).join('')}</tbody></table></div>`
       : '<div style="padding:14px 18px;font-size:13px;color:var(--muted);">No reels to edit right now.</div>'}
     </div>`).join('') || '<div class="card"><div class="empty-state">No clients yet. Add them on the Clients page.</div></div>';
+}
+
+// Founder and managers: deletes a reel for good, and takes it out of the editor's plan for today
+async function removeReel(table, id) {
+  if (!isManager()) { toast('Only the founder or a manager can remove reels.'); return; }
+  const t = [...reelsToPick(), ...editingItems()].find(x => x.id === id);
+  if (!t) return;
+  if (!confirm(`Remove "${t.name}" (${t.client}) completely?\n\n${t.owner ? t.owner + ' is working on it. ' : ''}It will be deleted from the workflow. This cannot be undone.`)) return;
+  if (!(await dbDelete(table, id))) return;
+  if (table === 'tasks') tasks = tasks.filter(x => x.id !== id);
+  else                   posts = posts.filter(x => x.id !== id);
+  if (t.owner) await removeFromPlan(t.owner, id);
+  updateStageBadges();
+  renderReelPool();
 }
 
 // Given to the wrong person? Put it back on the Reels to Edit page.
